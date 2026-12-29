@@ -251,6 +251,10 @@
   let armedChoice = null, inkCommit = null;
   let activeHubTab = 'host', selectedChar = '', selectedMapPlace = '', historyFilter = 'all';
   let inspectedHostStat = '', inspectedCharStat = '';
+  let hubInspectorState = null;
+  let rosterStatView = 'bars';
+  let hubValBumpTimer = null;
+  const systemDescOpenKeys = new Set();
   let activeBagSubTab = '', activeBagHeldCat = 'all', bagHeldSearch = '', activeKeepsakeOwner = 'all', keepsakeConfirmDiscardId = '';
   let activeShopShelf = 'abyss', activeShopCat = 'all', activeShopFilter = 'all', activeSystemSubTab = 'display', activeActionTab = 'move';
   let settlementFolded = true, settlementDismissedId = '', deckCollapsed = false, customComposerExpanded = false, lastUiMode = '';
@@ -1900,44 +1904,75 @@
     return b?.effect_id === 'fluid_lock' && b.domain === 'physiology' && !b.source_item_id && Number(b.turns) > 0;
   }
 
+  let physInspectorSeq = 0;
   function physiologyDetails(name) {
-    const box = node('details', 'stat-guide-panel');
-    const rows = node('div', '');
-    let physReqSeq = 0;
-    box.append(node('summary', '', '私密生理手记（仅你可见）'), rows);
-    box.ontoggle = async () => {
-      const seq = ++physReqSeq;
-      rows.replaceChildren();
-      if (!box.open) return;
-      try {
-        const data = await api('physiology');
-        if (seq !== physReqSeq || !box.isConnected || !box.open) return;
-        rows.replaceChildren();
-        const add = text => rows.append(node('p', '', text));
-        const stamp = r => `第 ${r.day} 天 · 行动 ${r.round}`;
-        const labels = {ready: '已到可觉察阶段', early: '尚无确切征兆', test: '检测已确认（知情另记）',
-          observe: '察觉到身体变化', learn: '本人读到结果', tell: '收到本人告知', resolve: '已完成私密善后 · 危象解除'};
-        const labelFor = kind => labels[kind] || String(kind || '状态变动');
-        rows.append(node('b', '', `${name} · 私密纪要`));
-        const events = (data.mechanics || []).filter(r => r.who === name);
-        if (!events.length) add('暂无相关记录');
-        for (const r of events) {
-          if (r.kind !== 'event') { add(`${stamp(r)} · ${labelFor(r.kind)}`); continue; }
-          const detail = r.protected
-            ? '措施妥当，无后顾之忧'
-            : (!r.roll ? '已有既定结果' : (r.roll <= r.chance ? '埋下隐患，数日后可觉察' : '未留隐患'));
-          add(`${stamp(r)} · 第 ${r.count} 次 · ${detail}`);
+    const key = 'char:physiology:' + name;
+    const isInsp = hubInspectorState?.key === key;
+    const chip = node('button', 'status-chip is-inspectable' + (isInsp ? ' is-inspected' : ''));
+    chip.type = 'button';
+    chip.dataset.inspectKey = key;
+    chip.setAttribute('aria-expanded', String(isInsp));
+    chip.append(node('span', '', '私密手记'), node('b', '', '仅你可见'), node('span', 'stat-info-dot', 'ⓘ'));
+    chip.onclick = () => {
+      haptic(8);
+      openHubInspector({
+        key,
+        tab: 'roster',
+        charName: name,
+        title: `${name} · 私密生理手记`,
+        subtitle: '仅你可见 · 记录与各方知情脉络',
+        buildBody: body => {
+          const seq = ++physInspectorSeq;
+          const wrap = node('div', 'inspector-ledger-list');
+          wrap.append(node('p', 'inspector-ledger-note', '正在读取私密记录…'));
+          body.append(wrap);
+          void (async () => {
+            try {
+              const data = await api('physiology');
+              if (seq !== physInspectorSeq || !wrap.isConnected || hubInspectorState?.key !== key) return;
+              wrap.replaceChildren();
+              const stamp = r => `第 ${r.day} 天 · 行动 ${r.round}`;
+              const labels = {
+                ready: '已到可觉察阶段', early: '尚无确切征兆', test: '检测已确认（知情另记）',
+                observe: '察觉到身体变化', learn: '本人读到结果', tell: '收到本人告知', resolve: '已完成私密善后 · 危象解除'
+              };
+              const labelFor = kind => labels[kind] || String(kind || '状态变动');
+              const pHead = node('div', 'inspector-ledger-row');
+              pHead.append(node('strong', '', `${name} · 私密纪要`), node('span', '', '按回合记录'));
+              wrap.append(pHead);
+              const events = (data.mechanics || []).filter(r => r.who === name);
+              if (!events.length) {
+                wrap.append(node('p', 'inspector-ledger-note', '暂无相关记录'));
+              }
+              for (const r of events) {
+                if (r.kind !== 'event') {
+                  wrap.append(node('p', 'inspector-ledger-note', `${stamp(r)} · ${labelFor(r.kind)}`));
+                  continue;
+                }
+                const detail = r.protected
+                  ? '措施妥当，无后顾之忧'
+                  : (!r.roll ? '已有既定结果' : (r.roll <= r.chance ? '埋下隐患，数日后可觉察' : '未留隐患'));
+                wrap.append(node('p', 'inspector-ledger-note', `${stamp(r)} · 第 ${r.count} 次 · ${detail}`));
+              }
+              const kHead = node('div', 'inspector-ledger-row');
+              kHead.append(node('strong', '', '各方知情脉络'), node('span', '', '视角隔离'));
+              wrap.append(kHead);
+              for (const [viewer, history] of Object.entries(data.knowledge || {})) {
+                const facts = history.filter(r => r.who === name).map(r => `${stamp(r)} ${labelFor(r.kind)}`);
+                const row = node('div', 'inspector-ledger-row');
+                row.append(node('strong', '', viewer), node('span', '', facts.join(' / ') || '暂不知情'));
+                wrap.append(row);
+              }
+            } catch (error) {
+              if (seq === physInspectorSeq && wrap.isConnected) {
+                wrap.replaceChildren(node('p', 'inspector-ledger-note', error.message || '暂时无法读取记录'));
+              }
+            }
+          })();
         }
-        rows.append(node('b', '', '各方知情脉络'));
-        for (const [viewer, history] of Object.entries(data.knowledge || {})) {
-          const facts = history.filter(r => r.who === name).map(r => `${stamp(r)} ${labelFor(r.kind)}`);
-          add(viewer + ' · ' + (facts.join(' / ') || '暂不知情'));
-        }
-      } catch (error) {
-        if (seq === physReqSeq) rows.textContent = error.message || '暂时无法读取记录';
-      }
+      });
     };
-    return box;
+    return chip;
   }
 
   async function api(path, body, method = null, timeoutMs = 12000) {
@@ -3382,6 +3417,9 @@
       else await restore();
       await loadShop(true);
       const rcpt = res?.receipt || {};
+      const refunded = rcpt.price_paid ?? su.price_paid ?? 0;
+      spawnHubDeltaFloat('+' + refunded + ' 积分 · 已撤销', 'jade');
+      bumpHubNumerals();
       toast('已撤销购买「' + (rcpt.item_name || su.item_name || '') + '」，积分与货架已精确恢复');
     } catch (e) {
       uiCue('warn', { force: true });
@@ -3415,6 +3453,8 @@
       uiCue('reward', { force: true });
       await loadShop(true);
       const rcpt = res?.receipt || {};
+      spawnHubDeltaFloat('-' + (rcpt.price_paid ?? effP ?? 0) + ' 积分', 'gold');
+      bumpHubNumerals();
       showItemAcquiredModal(rcpt, {
         kind: 'shop_redeem',
         item_name: item.name,
@@ -3451,6 +3491,8 @@
       if (res?.snapshot) absorb(res.snapshot);
       else await restore();
       uiCue('reward', { force: true });
+      spawnHubDeltaFloat('✦ 委托奖励入囊', 'jade');
+      bumpHubNumerals();
       toast('已领取委托奖励「' + (res?.receipt?.item_name || '纪念小物') + '」入囊');
     } catch (e) {
       uiCue('warn', { force: true });
@@ -3604,6 +3646,8 @@
       await loadShop(true, { silentStart: true });
       uiCue('reward', { force: true });
       const rcpt = res?.receipt || {};
+      spawnHubDeltaFloat('-' + (rcpt.cost_exp || 0) + ' EXP · 淬炼完成', 'gold');
+      bumpHubNumerals();
       toast('✦ 深渊淬炼完成：' + (rcpt.detail || mode) + '（-' + (rcpt.cost_exp || 0) + ' 经验）');
     } catch (e) {
       uiCue('warn', { force: true });
@@ -3640,6 +3684,8 @@
       await loadShop(true, { silentStart: true });
       uiCue('reward', { force: true });
       const rcpt = res?.receipt || {};
+      spawnHubDeltaFloat('-' + (rcpt.price || 0) + ' 积分 · 已调度', 'gold');
+      bumpHubNumerals();
       toast('◈ 黑卡调度已落地：' + (rcpt.detail || rcpt.service_name || service) + '（-' + (rcpt.price || 0) + ' 积分）');
     } catch (e) {
       uiCue('warn', { force: true });
@@ -3706,7 +3752,10 @@
       if (res?.snapshot) absorb(res.snapshot);
       else await restore();
       uiCue('reward', { force: true });
-      const charmMsg = Number(res?.receipt?.charm_gain || 0) > 0 ? ('，魅力 +' + res.receipt.charm_gain) : '';
+      const charmGain = Number(res?.receipt?.charm_gain || 0);
+      const charmMsg = charmGain > 0 ? ('，魅力 +' + charmGain) : '';
+      spawnHubDeltaFloat('-' + skill.cost + ' EXP' + (charmGain > 0 ? (' · 魅力 +' + charmGain) : ''), 'jade');
+      bumpHubNumerals();
       toast('已解锁全局专长「' + skill.name + '」（-' + skill.cost + ' EXP' + charmMsg + '）');
     } catch (e) {
       uiCue('warn', { force: true });
@@ -3734,6 +3783,8 @@
       else await restore();
       uiCue('reward', { force: true });
       const rcpt = res?.receipt || {};
+      spawnHubDeltaFloat('额度 +' + (rcpt.gain ?? '') + (rcpt.free ? ' · 免费' : (' · -' + (rcpt.cost_points ?? 0) + ' 积分')), 'jade');
+      bumpHubNumerals();
       toast((rcpt.free ? '道具恢复额度免费扩容 +' : '道具恢复额度扩容 +') + (rcpt.gain ?? '')
         + (rcpt.cap_after != null ? ' → ' + rcpt.cap_after : '')
         + (rcpt.free ? '' : '（-' + (rcpt.cost_points ?? 0) + ' 积分）'));
@@ -3765,6 +3816,8 @@
       const rc = res?.receipt || {};
       const charmTxt = Number(rc.charm_gain) > 0 ? (' · 魅力 +' + rc.charm_gain) : '';
       uiCue('reward', { force: true });
+      spawnHubDeltaFloat('-' + (rc.cost_exp ?? '') + ' EXP · ' + (rc.level_after || '升阶') + charmTxt, 'jade');
+      bumpHubNumerals();
       toast('已对 ' + target + ' 解锁 ' + (rc.level_after || '') + '「' + (rc.skill_name || '定向被动') + '」（-' + (rc.cost_exp ?? '') + ' 经验' + charmTxt + '）');
     } catch (e) {
       uiCue('warn', { force: true });
@@ -3790,6 +3843,7 @@
       }));
       if (res?.snapshot) absorb(res.snapshot);
       else await restore();
+      spawnHubDeltaFloat('✦ 情报入库', 'jade');
       toast('已整理掌握商业情报「' + (res?.receipt?.intel_name || intelId) + '」');
     } catch (e) {
       if (!e?.__sealHandled) toast(e.message || '情报入库未完成，已刷新状态');
@@ -3817,8 +3871,10 @@
       else await restore();
       if (action === 'arm') {
         const hasLevPlus = Array.isArray(snapshot?.world?.host_skills) && snapshot.world.host_skills.some(s => (s.id === 'biz_mastery' || s.id === 'biz_leverage_plus') && s.unlocked);
+        spawnHubDeltaFloat('⚖ 商业杠杆已预备', 'gold');
         toast('已预备商业杠杆「' + (res?.receipt?.intel_name || intelId) + '」（下次 C 烈度展开 ' + (hasLevPlus ? 4 : 3) + ' 次越界护盾并压制非目击警惕）');
       } else {
+        spawnHubDeltaFloat('已取消杠杆预备', 'muted');
         toast('已取消商业杠杆预备');
       }
     } catch (e) {
@@ -3846,6 +3902,8 @@
       else await restore();
       uiCue('reward', { force: true });
       const rcpt = res?.receipt || {};
+      spawnHubDeltaFloat('警惕 -' + (rcpt.drop_amount || 10), 'jade');
+      bumpHubNumerals();
       toast('🛡️ 资本公关生效，警惕最多降低 ' + (rcpt.drop_amount || 10) + '，保留目击记录');
     } catch (e) {
       uiCue('warn', { force: true });
@@ -3873,6 +3931,8 @@
       else await restore();
       uiCue('reward', { force: true });
       const ch = res?.receipt?.charges || 3;
+      spawnHubDeltaFloat('护盾 +' + ch + ' 次', 'gold');
+      bumpHubNumerals();
       toast('⚖️ 再生商战暗牌就绪：已直接展开 ' + ch + ' 次商业杠杆越界护盾');
     } catch (e) {
       uiCue('warn', { force: true });
@@ -14858,6 +14918,124 @@
     return panel;
   }
 
+  function syncHubInspectButtons() {
+    const activeKey = hubInspectorState?.key || '';
+    const box = $('worldContent');
+    if (!box) return;
+    box.querySelectorAll('[data-inspect-key]').forEach(el => {
+      const on = Boolean(activeKey && el.dataset.inspectKey === activeKey);
+      el.classList.toggle('is-inspected', on);
+      if (el.hasAttribute('aria-expanded')) el.setAttribute('aria-expanded', String(on));
+    });
+  }
+
+  function closeHubInspector(opts = {}) {
+    const ov = $('hubInspectorOverlay');
+    const body = $('hubInspectorBody');
+    hubInspectorState = null;
+    inspectedHostStat = '';
+    inspectedCharStat = '';
+    if (ov) ov.hidden = true;
+    if (body) body.replaceChildren();
+    if (!opts.silent) syncHubInspectButtons();
+  }
+
+  function openHubInspector(spec) {
+    if (!spec || !spec.key) return;
+    if (hubInspectorState?.key === spec.key) {
+      closeHubInspector();
+      return;
+    }
+    const ov = $('hubInspectorOverlay');
+    const titleEl = $('hubInspectorTitle');
+    const subEl = $('hubInspectorSub');
+    const bodyEl = $('hubInspectorBody');
+    if (!ov || !bodyEl) return;
+    hubInspectorState = spec;
+    if (titleEl) titleEl.textContent = spec.title || '说明详情';
+    if (subEl) {
+      const subTxt = String(spec.subtitle || '').trim();
+      subEl.textContent = subTxt;
+      subEl.hidden = !subTxt;
+    }
+    bodyEl.replaceChildren();
+    if (typeof spec.buildBody === 'function') spec.buildBody(bodyEl);
+    ov.hidden = false;
+    bodyEl.scrollTop = 0;
+    syncHubInspectButtons();
+  }
+
+  function openStatGuideInspector(scope, statKey, getCtx, tab, charName = '') {
+    const entry = STAT_GUIDE[scope]?.[statKey];
+    if (!entry) return;
+    const key = scope + ':' + statKey + (charName ? (':' + charName) : '');
+    if (hubInspectorState?.key === key) {
+      closeHubInspector();
+      return;
+    }
+    if (scope === 'host') inspectedHostStat = statKey;
+    else inspectedCharStat = statKey;
+    const mountPanel = (bodyEl, wNow, panelsNow) => {
+      const ctx = typeof getCtx === 'function' ? getCtx(wNow, panelsNow) : (getCtx || {});
+      const gPanel = buildStatGuidePanel(scope, statKey, ctx, () => closeHubInspector());
+      if (gPanel) bodyEl.append(gPanel);
+    };
+    openHubInspector({
+      key,
+      tab,
+      charName,
+      title: entry.title,
+      subtitle: entry.subtitle,
+      buildBody: bodyEl => mountPanel(bodyEl, snapshot?.world, snapshot?.world ? parsePanels(snapshot.world.panels) : {}),
+      refresh: (wNow, panelsNow) => {
+        const bodyEl = $('hubInspectorBody');
+        if (!bodyEl || !wNow) return;
+        const wasOpen = Boolean(bodyEl.querySelector('.stat-guide-more')?.open);
+        bodyEl.replaceChildren();
+        mountPanel(bodyEl, wNow, panelsNow);
+        if (wasOpen) {
+          const more = bodyEl.querySelector('.stat-guide-more');
+          if (more) more.open = true;
+        }
+      }
+    });
+  }
+
+  function spawnHubDeltaFloat(text, tone = 'gold') {
+    const label = String(text || '').trim();
+    const dlg = $('worldDialog');
+    if (!label || !dlg || !dlg.open) return;
+    let host = dlg.querySelector('.hub-delta-host');
+    if (!host) {
+      host = node('div', 'hub-delta-host');
+      host.setAttribute('aria-live', 'polite');
+      dlg.append(host);
+    }
+    while (host.children.length >= 3) host.firstElementChild?.remove();
+    const pill = node('span', 'hub-delta-pill is-' + (tone || 'gold'), label);
+    host.append(pill);
+    const ms = (prefs?.stageMotion === 'off' || reducedMotion()) ? 900 : 1250;
+    setTimeout(() => { pill.remove(); }, ms);
+  }
+
+  function bumpHubNumerals() {
+    if (prefs?.stageMotion === 'off' || reducedMotion()) return;
+    const box = $('worldContent');
+    if (!box) return;
+    clearTimeout(hubValBumpTimer);
+    requestAnimationFrame(() => {
+      const els = box.querySelectorAll('.attr-tile-val, .shop-balance-num, .gauge-center-label strong, .vital-row-top b');
+      els.forEach(el => {
+        el.classList.remove('is-val-bump');
+        void el.offsetWidth;
+        el.classList.add('is-val-bump');
+      });
+      hubValBumpTimer = setTimeout(() => {
+        els.forEach(el => el.classList.remove('is-val-bump'));
+      }, 300);
+    });
+  }
+
   function costPath(tier, original, step, price, paid, floor, entry = false) {
     const parts = [`${tier} 档原价 ${original}`];
     if (step != null && step !== original) parts.push(`续拍减 ${original - step}`);
@@ -14866,72 +15044,263 @@
     return parts.join(' · ');
   }
 
-  function hostLedger(w, panels, exp) {
-    const pg = w.progression, guard = staminaGuard(w), costs = activeCosts(w);
-    const ledger = node('details', 'play-ledger host-ledger');
-    const tiers = ['A','B','C'];
-    const fees = tiers.map(k => `${k} ${optionCost(k,w)}`).join(' / ');
-    const head = node('summary', '', `体力 ${fees} · 自定义预扣 ${customReserveCost(w)}`);
-    ledger.append(head);
-    for (const k of tiers) {
-      const paid = optionCost(k,w);
-      const line = costPath(k, COSTS[k], pg.before_law?.[k], costs[k], paid, guard.active ? guard.floor : null);
-      ledger.append(node('p','',`${line} · 预扣 ${paid}`));
-    }
-    ledger.append(node('p','', '自定义按实际档位退差。首拍若触发护底，差额随结算返还。'));
-    if (isIntimateActive(w) && pg.vigor_costs) ledger.append(node('p','', '下一拍基础耗耐 ' + tiers.map(k => k + ' ' + pg.vigor_costs[k]).join(' / ') + '，临界与释放另计。'));
-    const held = snapshot?.task?.reservation;
-    const last = hasPreview() || snapshot?.task?.refund ? null : snapshot?.settlement;
-    if (held?.status === 'held' && held.quote) ledger.append(node('p','',`本幕已预扣 ${held.quote.total}，等待结算`));
-    else if (snapshot?.task?.refund) ledger.append(node('p','','预扣已退回 ' + snapshot.task.refund.amount + ' 体力'));
-    else if (last?.net_cost != null && !hasPreview()) ledger.append(node('p','',`上次预扣 ${last.reserved} · 返还 ${last.refunded} · 实付 ${last.net_cost}`));
-    const buys = [...(w.host_skills || []).filter(x => !x.unlocked), ...(w.growth?.choices || []).filter(x => !x.owned)];
+  function computeNextUnlockHint(w, panels) {
+    const buys = [
+      ...(w.host_skills || []).filter(x => !x.unlocked).map(x => ({ name: x.name, cost: Number(x.cost) || 0, kind: 'skill' })),
+      ...(w.growth?.choices || []).filter(x => !x.owned).map(x => ({ name: x.name, cost: Number(x.cost) || 0, kind: 'growth' }))
+    ];
     for (const name of PEOPLE) {
       const raw = panels[name]?.stats?.['被动']?.raw;
       if (!raw) continue;
       const next = w.passive_tiers?.[Number(/Lv\.(\d+)/.exec(raw)?.[1] || 0) + 1];
-      if (next) buys.push({name:name+' · '+next.name, cost:next.cost});
+      if (next) buys.push({ name: name + ' · ' + next.name, cost: Number(next.cost) || 0, kind: 'passive', charName: name });
     }
-    const first = buys.sort((a,b) => a.cost - b.cost)[0];
-    const hint = first ? `${first.name} ${first.cost} 经验 · ` + (exp >= first.cost ? '经验足够' : `还差 ${first.cost-exp}`) : '暂无待解锁能力';
-    head.append(node('span','ledger-next',`${exp} 经验 · ${hint}`));
-    ledger.append(node('p','', '人物被动在羁绊页升级。全局专长和横向专精在本页解锁。'));
-    for (const c of last?.changes || []) if (c.target === '系统宿主' && c.attribute === '经验值') ledger.append(node('p','',`上次经验 ${c.before} → ${c.after}，来源见本幕明细`));
-    return ledger;
+    return buys.sort((a, b) => a.cost - b.cost)[0] || null;
+  }
+
+  function buildHostLedgerInspectorBody(bodyEl, w, panels, exp) {
+    const pg = w.progression, guard = staminaGuard(w), costs = activeCosts(w);
+    const tiers = ['A', 'B', 'C'];
+    const list = node('div', 'inspector-ledger-list');
+    for (const k of tiers) {
+      const paid = optionCost(k, w);
+      const line = costPath(k, COSTS[k], pg.before_law?.[k], costs[k], paid, guard.active ? guard.floor : null);
+      const row = node('div', 'inspector-ledger-row');
+      row.append(node('strong', '', `${k} 档 · 预扣 ${paid}`), node('span', '', line));
+      list.append(row);
+    }
+    const custRow = node('div', 'inspector-ledger-row');
+    custRow.append(node('strong', '', `自定义 · 暂扣 ${customReserveCost(w)}`), node('span', '', '按实际档位退差，首拍护底随结算返还'));
+    list.append(custRow);
+    if (isIntimateActive(w) && pg.vigor_costs) {
+      list.append(node('p', 'inspector-ledger-note', '下一拍基础耗耐：' + tiers.map(k => `${k} ${pg.vigor_costs[k]}`).join(' / ') + '，临界与释放另计。'));
+    }
+    const held = snapshot?.task?.reservation;
+    const last = hasPreview() || snapshot?.task?.refund ? null : snapshot?.settlement;
+    if (held?.status === 'held' && held.quote) {
+      list.append(node('p', 'inspector-ledger-note', `本幕已预扣 ${held.quote.total} 体力，等待结算。`));
+    } else if (snapshot?.task?.refund) {
+      list.append(node('p', 'inspector-ledger-note', `预扣已退回 ${snapshot.task.refund.amount} 体力。`));
+    } else if (last?.net_cost != null && !hasPreview()) {
+      const rRow = node('div', 'inspector-ledger-row');
+      rRow.append(node('strong', '', '上次结算'), node('span', '', `预扣 ${last.reserved} · 返还 ${last.refunded} · 实付 ${last.net_cost}`));
+      list.append(rRow);
+    }
+    for (const c of last?.changes || []) {
+      if (c.target === '系统宿主' && c.attribute === '经验值') {
+        const eRow = node('div', 'inspector-ledger-row');
+        eRow.append(node('strong', '', '上次经验变动'), node('span', '', `${c.before} → ${c.after}（来源见本幕明细）`));
+        list.append(eRow);
+      }
+    }
+    const first = computeNextUnlockHint(w, panels);
+    if (first) {
+      const uRow = node('div', 'inspector-ledger-row');
+      uRow.append(
+        node('strong', '', `下一项 · ${first.name}`),
+        node('span', '', exp >= first.cost ? `${first.cost} EXP · 经验足够` : `${first.cost} EXP · 还差 ${first.cost - exp}`)
+      );
+      list.append(uRow);
+    }
+    list.append(node('p', 'inspector-ledger-note', '人物被动在「人物」页升级；全局专长与横向专精在本页解锁。'));
+    bodyEl.append(list);
+  }
+
+  function hostLedger(w, panels, exp) {
+    const pg = w.progression, guard = staminaGuard(w);
+    const frag = document.createDocumentFragment();
+    const strip = node('section', 'host-cost-hud');
+    const chips = node('div', 'cost-hud-chips');
+    for (const k of ['A', 'B', 'C']) {
+      const c = node('span', 'cost-hud-chip');
+      c.append(node('span', '', k), node('b', '', String(optionCost(k, w))));
+      chips.append(c);
+    }
+    const custChip = node('span', 'cost-hud-chip');
+    custChip.append(node('span', '', '自'), node('b', '', String(customReserveCost(w))));
+    chips.append(custChip);
+    if (pg.continuation) chips.append(node('span', 'cost-hud-chip is-gold', '续拍'));
+    if (pg.host_endure_level) chips.append(node('span', 'cost-hud-chip is-jade', `续航L${pg.host_endure_level}`));
+    if (guard.active) chips.append(node('span', 'cost-hud-chip is-jade', `护底${guard.floor}`));
+    const held = snapshot?.task?.reservation;
+    const last = hasPreview() || snapshot?.task?.refund ? null : snapshot?.settlement;
+    if (held?.status === 'held' && held.quote) chips.append(node('span', 'cost-hud-chip is-warn', `预扣${held.quote.total}`));
+    else if (last?.net_cost != null && !hasPreview()) chips.append(node('span', 'cost-hud-chip', `上幕-${last.net_cost}`));
+
+    const key = 'host:ledger';
+    const infoBtn = node('button', 'hud-info-pill' + (hubInspectorState?.key === key ? ' is-inspected' : ''));
+    infoBtn.type = 'button';
+    infoBtn.dataset.inspectKey = key;
+    infoBtn.setAttribute('aria-expanded', String(hubInspectorState?.key === key));
+    infoBtn.append(node('span', '', 'ⓘ'), node('span', '', '明细'));
+    infoBtn.onclick = () => {
+      haptic(8);
+      openHubInspector({
+        key,
+        tab: 'host',
+        title: '体能计费与成长明细',
+        subtitle: `当前 ${exp} 经验 · A/B/C 档位与上次结算`,
+        buildBody: bodyEl => buildHostLedgerInspectorBody(bodyEl, w, panels, exp),
+        refresh: (wNow, panelsNow) => {
+          const bodyEl = $('hubInspectorBody');
+          if (!bodyEl || !wNow?.progression) return;
+          const expNow = panelsNow['系统宿主']?.stats?.['经验值']?.num ?? 0;
+          bodyEl.replaceChildren();
+          buildHostLedgerInspectorBody(bodyEl, wNow, panelsNow, expNow);
+        }
+      });
+    };
+    strip.append(chips, infoBtn);
+    frag.append(strip);
+
+    const first = computeNextUnlockHint(w, panels);
+    if (first) {
+      const ready = exp >= first.cost;
+      const shortcut = node('button', 'host-next-unlock-pill' + (ready ? ' is-ready' : ''));
+      shortcut.type = 'button';
+      shortcut.append(
+        node('strong', '', (ready ? '✦ ' : '下阶 · ') + first.name),
+        node('span', '', ready ? `${first.cost} EXP · 可解锁 →` : `还差 ${first.cost - exp} EXP`)
+      );
+      shortcut.onclick = () => {
+        haptic(8);
+        if (first.kind === 'passive' && first.charName) {
+          openHub('roster', first.charName);
+          return;
+        }
+        const foldKey = first.kind === 'growth' ? 'host:growth' : 'host:skills';
+        rosterFoldOpenState[foldKey] = true;
+        renderWorld(true);
+        requestAnimationFrame(() => {
+          $('worldContent')?.querySelector(`[data-fold-id="${foldKey}"]`)?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
+        });
+      };
+      frag.append(shortcut);
+    }
+    return frag;
   }
 
   function zoneDistance(score) {
-    const next = [20,50,80,100].find(n => score < n);
-    return next ? `距${next}差${next-score}` : '满级';
+    const next = [20, 50, 80, 100].find(n => score < n);
+    return next ? `距${next}差${next - score}` : '满级';
+  }
+
+  function buildRelationLedgerInspectorBody(bodyEl, ctx) {
+    const { name, relation: r, stamina, phys, aff, dep, control } = ctx;
+    const load = stamina <= 0 ? '仅休息或无负荷相处' : stamina <= 15 ? '不能承担高负荷' : stamina < 35 ? '可减负或另约' : '按当下回应商量';
+    const list = node('div', 'inspector-ledger-list');
+    const r1 = node('div', 'inspector-ledger-row');
+    r1.append(node('strong', '', `${name} · ${r.available ? '同场' : '不在场'}`), node('span', '', `体力 ${stamina} · ${load}`));
+    list.append(r1);
+    const r2 = node('div', 'inspector-ledger-row');
+    r2.append(node('strong', '', '当前上限与天平'), node('span', '', `好感 ${aff}/${r.aff_cap ?? '—'} · 堕落 ${dep}/${r.dep_cap ?? '—'} · 天平 ${control > 0 ? '+' : ''}${control}`));
+    list.append(r2);
+    if (r.available && r.recalled?.text) {
+      list.append(node('p', 'inspector-ledger-note', `她曾说「${r.recalled.text}」 · 第 ${r.recalled.round} 次行动`));
+    }
+    if (r.hint) list.append(node('p', 'inspector-ledger-note', r.hint));
+    if (r.aff_cap === 85) {
+      list.append(node('p', 'inspector-ledger-note', '本人当场交底或交托具体私事/退路后，好感上限可解封至 95（同步开放反水共谋与高阶变故）。'));
+    }
+    if (r.dep_cap < 100) {
+      list.append(node('p', 'inspector-ledger-note', `堕落达到 ${r.dep_cap} 后需本人清醒、主动的对应事件，每次最多解一道锁。`));
+    }
+    if (phys?.afterglow_turns) {
+      list.append(node('p', 'inspector-ledger-note', `当前余温尚余 ${phys.afterglow_turns} 拍。`));
+    }
+    bodyEl.append(list);
   }
 
   function relationLedger(ctx, tiers) {
-    const {name, relation:r, stamina, phys, aff, dep, control, passiveLv} = ctx;
-    const card = node('details','play-ledger relation-ledger');
-    const load = stamina <= 0 ? '仅休息或无负荷相处' : stamina <= 15 ? '不能承担高负荷' : stamina < 35 ? '可减负或另约' : '按当下回应商量';
-    const head = node('summary','',`${name} · ${r.available ? '同场' : '不在场'} · 体力 ${stamina} · ${load}`);
-    const memory = r.recalled;
-    if (r.available && memory?.text) head.append(node('span','ledger-next',`她曾说「${memory.text}」 · 第 ${memory.round} 次行动`));
-    else if (r.hint) head.append(node('span','ledger-next',r.hint));
-    card.append(head, node('p','',`好感 ${aff} / ${r.aff_cap ?? '—'} · 堕落 ${dep} / ${r.dep_cap ?? '—'} · 天平 ${control > 0 ? '+' : ''}${control}`));
-    if (r.aff_cap === 85) card.append(node('p','','本人当场交底或交托具体私事/退路后，上限可解封至 95（同步开放反水共谋与高阶变故）。'));
-    if (r.dep_cap < 100) card.append(node('p','',`到 ${r.dep_cap} 后需本人清醒、主动的对应事件，每次最多解一道锁。`));
-    if (memory && r.hint) card.append(node('p','',r.hint));
-    if (phys?.afterglow_turns) card.append(node('p','',`余温剩 ${phys.afterglow_turns} 拍`));
-    return card;
+    const { name, relation: r, stamina, phys, aff, dep, control } = ctx;
+    const strip = node('div', 'char-status-strip');
+    const chips = node('div', 'char-status-chips');
+    const loadShort = stamina <= 0 ? '需休整' : stamina <= 15 ? '防过载' : stamina < 35 ? '体力渐虚' : '状态充沛';
+    const loadCls = stamina <= 15 ? ' is-warn' : (stamina < 35 ? ' is-gold' : ' is-jade');
+    chips.append(node('span', 'cost-hud-chip' + loadCls, loadShort));
+    const capChip = node('span', 'cost-hud-chip');
+    capChip.append(node('span', '', '好感'), node('b', '', `${aff}/${r.aff_cap ?? '—'}`));
+    const depChip = node('span', 'cost-hud-chip');
+    depChip.append(node('span', '', '堕落'), node('b', '', `${dep}/${r.dep_cap ?? '—'}`));
+    chips.append(capChip, depChip);
+    if (phys?.afterglow_turns) chips.append(node('span', 'cost-hud-chip is-gold', `余温${phys.afterglow_turns}拍`));
+    if (r.available && r.recalled?.text) chips.append(node('span', 'cost-hud-chip is-gold', '✦ 有原话记忆'));
+
+    const key = 'char:relation:' + name;
+    const infoBtn = node('button', 'hud-info-pill' + (hubInspectorState?.key === key ? ' is-inspected' : ''));
+    infoBtn.type = 'button';
+    infoBtn.dataset.inspectKey = key;
+    infoBtn.setAttribute('aria-expanded', String(hubInspectorState?.key === key));
+    infoBtn.append(node('span', '', 'ⓘ'), node('span', '', '态势'));
+    infoBtn.onclick = () => {
+      haptic(8);
+      openHubInspector({
+        key,
+        tab: 'roster',
+        charName: name,
+        title: `${name} · 关系态势与解封条件`,
+        subtitle: `${r.available ? '此刻同场' : '不在场'} · 体力 ${stamina} · 天平 ${control > 0 ? '+' : ''}${control}`,
+        buildBody: bodyEl => buildRelationLedgerInspectorBody(bodyEl, ctx)
+      });
+    };
+    strip.append(chips, infoBtn);
+    return strip;
+  }
+
+  function buildHostGuideCtx(w, panels) {
+    const host = panels['系统宿主'] || { stats: {}, ordered: [] };
+    const pg = w.progression;
+    const staminaVal = pg ? pg.stamina : (host.stats['体力']?.num ?? 100);
+    const budgetCap = Math.max(1, Number(pg?.item_budget_cap ?? 100) || 100);
+    const budgetVal = pg ? Number(pg.item_budget ?? 0) : budgetCap;
+    const sg = staminaGuard(w);
+    const hp = w?.intimate?.host_phys || {};
+    const expVal = host.stats['经验值']?.num ?? 0;
+    const readyPassives = [];
+    if (Array.isArray(w.passive_tiers) && w.passive_tiers.length) {
+      for (const hName of PEOPLE) {
+        const rawP = panels[hName]?.stats?.['被动']?.raw || 'Lv.0';
+        const lvM = /Lv\.(\d+)/.exec(rawP);
+        const curLv = lvM ? Number(lvM[1]) : 0;
+        const nextT = w.passive_tiers[curLv + 1];
+        if (nextT && expVal >= nextT.cost) readyPassives.push(hName);
+      }
+    }
+    const staminaMax = Math.max(100, Number(pg?.stamina_max || 100));
+    return {
+      stamina: staminaVal,
+      staminaMax,
+      endureLevel: Number(pg?.host_endure_level || 0),
+      vigor: Number.isFinite(Number(hp.vigor)) ? Number(hp.vigor) : sg.vigor,
+      desire: Number.isFinite(Number(hp.desire)) ? Number(hp.desire) : 0,
+      climax: Number.isFinite(Number(hp.climax)) ? Number(hp.climax) : 0,
+      refractory: Number.isFinite(Number(hp.refractory)) ? Number(hp.refractory) : 0,
+      edgingStreak: Number(hp.edging_streak ?? 0),
+      budget: budgetVal,
+      budgetCap,
+      budgetCapMax: Math.max(budgetCap, Number(pg?.item_budget_cap_max ?? 500) || 500),
+      budgetLevel: Number(pg?.item_budget_level ?? 0) || 0,
+      budgetMaxLevel: Number(pg?.item_budget_max_level ?? 38) || 38,
+      budgetNext: pg?.item_budget_next ?? null,
+      budgetMilestones: pg?.item_budget_milestones || null,
+      charm: host.stats['魅力']?.num ?? w.host_charm_tier?.charm ?? 70,
+      biz: host.stats['商业嗅觉']?.num ?? 0,
+      points: host.stats['积分']?.num ?? 0,
+      exp: expVal,
+      sg,
+      cTier: w.host_charm_tier,
+      readyPassives,
+      hasLevPlus: Array.isArray(w.host_skills) && w.host_skills.some(s => (s.id === 'biz_mastery' || s.id === 'biz_leverage_plus') && s.unlocked),
+      fees: pg ? energyHint(w) : ''
+    };
   }
 
   function renderHostTab(w, panels) {
     const pane = node('div', 'hub-pane');
     const host = panels['系统宿主'] || { stats: {}, ordered: [] };
     const pg = w.progression;
-    const staminaVal = pg ? pg.stamina : (host.stats['体力']?.num ?? 100);
-    const budgetCap = Math.max(1, Number(pg?.item_budget_cap ?? 100) || 100);
-    const budgetVal = pg ? Number(pg.item_budget ?? 0) : budgetCap;
-    const budgetLevel = Number(pg?.item_budget_level ?? 0) || 0;
-    const budgetMaxLevel = Number(pg?.item_budget_max_level ?? 38) || 38;
-    const budgetCapMax = Math.max(budgetCap, Number(pg?.item_budget_cap_max ?? 500) || 500);
-    const budgetNext = pg?.item_budget_next ?? null;
+    const hostGuideCtx = buildHostGuideCtx(w, panels);
+    const { stamina: staminaVal, staminaMax, endureLevel: hostEndureLv, vigor: vigorVal, desire: desireVal, climax: climaxVal, refractory: refVal, budget: budgetVal, budgetCap, exp: expVal, sg } = hostGuideCtx;
 
     // 1. Hero Identity Card
     const hero = node('section', 'host-hero-card');
@@ -14945,87 +15314,37 @@
     idBox.append(node('h3', '', '徐志北'), node('div', 'host-role-line', '系统宿主 · 执秤者'));
     const pills = node('div', 'host-meta-pills');
     const locChip = node('span', 'meta-chip');
-    locChip.append(icon('map', 'chip-svg'), node('span', '', w.location || '未知地点'));
+    locChip.append(icon('map', 'chip-svg'), node('span', '', placeShortLabel(w.location || '未知地点')));
     pills.append(locChip);
     if (pg?.runtime?.clock) {
       const clk = node('span', 'meta-chip');
       clk.append(icon('clock', 'chip-svg'), node('span', '', formatGameClock(pg.runtime.clock, w.weekday || '')));
       pills.append(clk);
     }
-    if (pg?.runtime?.memory_round) {
-      pills.append(node('span', 'meta-chip', '第 ' + pg.runtime.memory_round + ' 记忆回合'));
-    }
+    const effActions = Math.max(Number(w?.progression?.runtime?.action_index || 0), Number(w?.interaction?.actions || 0));
+    const roundNum = pg?.runtime?.memory_round;
+    pills.append(node('span', 'meta-chip', roundNum ? `第${roundNum}回 · ${w.interaction?.count ?? 0}幕${effActions}动` : `${w.interaction?.count ?? 0}幕 · ${effActions}行动`));
     const relCountHero = Number(w?.intimate?.host_phys?.release_count || 0);
     if (relCountHero > 0) {
-      pills.append(node('span', 'meta-chip', '累计释放 ' + relCountHero + ' 次'));
+      pills.append(node('span', 'meta-chip', '释放 ' + relCountHero + ' 次'));
     }
     const secUnlockedList = Array.isArray(w?.secrets_unlocked) ? w.secrets_unlocked : [];
     if (secUnlockedList.length > 0) {
-      pills.append(node('span', 'meta-chip', '已破暗线 ' + secUnlockedList.length + ' 项'));
+      pills.append(node('span', 'meta-chip', '暗线 ' + secUnlockedList.length));
     }
     idBox.append(pills);
     hero.append(av, idBox);
     pane.append(hero);
 
     // 2. Dual SVG Vitals Gauge Card
-    const sg = staminaGuard(w);
-    const hp = w?.intimate?.host_phys || {};
-    const vigorVal = Number.isFinite(Number(hp.vigor)) ? Number(hp.vigor) : sg.vigor;
-    const desireVal = Number.isFinite(Number(hp.desire)) ? Number(hp.desire) : 0;
-    const climaxVal = Number.isFinite(Number(hp.climax)) ? Number(hp.climax) : 0;
-    const refVal = Number.isFinite(Number(hp.refractory)) ? Number(hp.refractory) : 0;
-    const edgeVal = Number(hp.edging_streak || 0);
-    const desireTag = (desireVal >= 85 && edgeVal > 0) ? (' · 控场连蓄' + edgeVal + '轮') : (desireVal >= 85 ? ' · 欲火高炽' : (desireVal >= 60 ? ' · 欲火灼烫' : ''));
-    const vigorTag = sg.active ? (' · 护航锁底' + sg.floor) : (vigorVal < 15 ? ' · 耐力见底' : '');
-    const climaxTag = climaxVal >= 100 ? ' · 满槽待决' : (climaxVal >= 80 ? ' · 临射边缘' : (refVal > 0 ? ' · 不应期' : ''));
-    const charmVal = host.stats['魅力']?.num ?? w.host_charm_tier?.charm ?? 70;
-    const bizVal = host.stats['商业嗅觉']?.num ?? 0;
-    const ptsVal = host.stats['积分']?.num ?? 0;
-    const expVal = host.stats['经验值']?.num ?? 0;
-    const readyPassives = [];
-    if (Array.isArray(w.passive_tiers) && w.passive_tiers.length) {
-      for (const hName of PEOPLE) {
-        const rawP = panels[hName]?.stats?.['被动']?.raw || 'Lv.0';
-        const lvM = /Lv\.(\d+)/.exec(rawP);
-        const curLv = lvM ? Number(lvM[1]) : 0;
-        const nextT = w.passive_tiers[curLv + 1];
-        if (nextT && expVal >= nextT.cost) readyPassives.push(hName);
-      }
-    }
-    const hasLevPlusHost = Array.isArray(w.host_skills) && w.host_skills.some(s => (s.id === 'biz_mastery' || s.id === 'biz_leverage_plus') && s.unlocked);
-    const staminaMax = Math.max(100, Number(pg?.stamina_max || 100));
+    const edgeVal = Number(w?.intimate?.host_phys?.edging_streak || 0);
+    const desireTag = (desireVal >= 85 && edgeVal > 0) ? (' · 控场' + edgeVal + '轮') : (desireVal >= 85 ? ' · 欲火高炽' : (desireVal >= 60 ? ' · 灼烫' : ''));
+    const vigorTag = sg.active ? (' · 护底' + sg.floor) : (vigorVal < 15 ? ' · 见底' : '');
+    const climaxTag = climaxVal >= 100 ? ' · 待决' : (climaxVal >= 80 ? ' · 临射' : (refVal > 0 ? ' · 不应期' : ''));
     const staminaBonus = Math.max(0, staminaMax - 100);
-    const hostEndureLv = Number(pg?.host_endure_level || 0);
-    const hostGuideCtx = {
-      stamina: staminaVal,
-      staminaMax,
-      endureLevel: hostEndureLv,
-      vigor: vigorVal,
-      desire: desireVal,
-      climax: climaxVal,
-      refractory: refVal,
-      edgingStreak: Number(hp.edging_streak ?? 0),
-      budget: budgetVal,
-      budgetCap,
-      budgetCapMax,
-      budgetLevel,
-      budgetMaxLevel,
-      budgetNext,
-      budgetMilestones: pg?.item_budget_milestones || null,
-      charm: charmVal,
-      biz: bizVal,
-      points: ptsVal,
-      exp: expVal,
-      sg,
-      cTier: w.host_charm_tier,
-      readyPassives,
-      hasLevPlus: hasLevPlusHost
-    };
-    hostGuideCtx.fees = pg ? energyHint(w) : '';
     const toggleHostInspect = key => {
       haptic(8);
-      inspectedHostStat = inspectedHostStat === key ? '' : key;
-      renderWorld(true);
+      openStatGuideInspector('host', key, (wNow, pNow) => buildHostGuideCtx(wNow || w, pNow || panels), 'host');
     };
 
     const vitals = node('section', 'vitals-card');
@@ -15033,9 +15352,11 @@
     const vDetails = node('div', 'vitals-details');
 
     const mkVitalRow = (statKey, label, valueText, pct, color) => {
-      const isInsp = inspectedHostStat === statKey;
+      const iKey = 'host:' + statKey;
+      const isInsp = hubInspectorState?.key === iKey;
       const row = node('button', 'vital-row is-inspectable' + (isInsp ? ' is-inspected' : ''));
       row.type = 'button';
+      row.dataset.inspectKey = iKey;
       row.setAttribute('aria-expanded', String(isInsp));
       row.onclick = () => toggleHostInspect(statKey);
       const top = node('div', 'vital-row-top');
@@ -15063,179 +15384,310 @@
       ] : []),
       mkVitalRow('道具恢复额度', '道具恢复额度', budgetVal + ' / ' + budgetCap, (budgetVal / budgetCap) * 100, 'linear-gradient(90deg, var(--gold-deep), var(--gold-bright))')
     );
-    const note = node('p', 'muted', pg ? energyHint(w) : '轻点体能条查看说明。');
-    note.style.margin = '2px 0 0';
-    vDetails.append(note);
     vitals.append(vDetails);
     pane.append(vitals);
     if (pg) pane.append(hostLedger(w, panels, expVal));
 
-    if (HOST_VITAL_GUIDE_KEYS.has(inspectedHostStat)) {
-      const gPanel = buildStatGuidePanel('host', inspectedHostStat, hostGuideCtx, () => {
-        inspectedHostStat = '';
-        renderWorld(true);
-      });
-      if (gPanel) pane.append(gPanel);
-    }
-
-    // 3. Structured Attribute Tiles
+    // 3. Gamified 2x2 Attribute Cards (Absorbs Charm Tier & Adds Threshold Ticks + Direct CTAs)
+    const addTicks = (track, pcts) => {
+      for (const p of pcts) {
+        const t = node('i', 'stat-tick');
+        t.style.left = p + '%';
+        track.append(t);
+      }
+    };
     const grid = node('section', 'attr-grid');
     const hostAttrs = host.ordered.filter(item => item.key !== '体力');
+    const cTier = w.host_charm_tier;
+    const hasLevPlusHost = hostGuideCtx.hasLevPlus;
+    const levTh = hasLevPlusHost ? 45 : 60;
     const tileConfigs = {
       '积分': { icon: 'coin', color: 'var(--gold-bright)', max: null },
       '经验值': { icon: 'sparkle', color: 'var(--mist)', max: null },
-      '魅力': { icon: 'heart', color: 'var(--rose)', max: 100 },
-      '商业嗅觉': { icon: 'shield', color: 'var(--jade)', max: 100 }
+      '魅力': { icon: 'heart', color: 'var(--rose)', max: 100, ticks: [68, 75, 85, 95] },
+      '商业嗅觉': { icon: 'shield', color: 'var(--jade)', max: 100, ticks: [10, 30, levTh, 80] }
+    };
+    const openCharmExprInspector = () => {
+      haptic(8);
+      openHubInspector({
+        key: 'host:charm:expr',
+        tab: 'host',
+        title: '魅力 · 常用表达快捷栏',
+        subtitle: '仅存本机本档 · 满阶常备话术，留空保存可清除',
+        buildBody: bodyEl => {
+          const box = node('div', 'inspector-ledger-list');
+          const field = document.createElement('input');
+          field.type = 'text';
+          field.className = 'bag-picker-custom-input';
+          field.placeholder = '输入常用表达（≤160字），留空保存可清除';
+          field.maxLength = 160;
+          field.value = cache.expression || '';
+          const acts = node('div', 'wardrobe-item-actions');
+          const keep = node('button', 'btn-outline', '保存表达');
+          const use = node('button', 'btn-jade', '填入草稿');
+          keep.type = use.type = 'button';
+          keep.onclick = () => {
+            cache.expression = field.value.trim();
+            save();
+            toast(storageOK ? '常用表达已更新' : '仅本次可用');
+          };
+          use.onclick = () => {
+            if (!field.value.trim()) return;
+            closeHubInspector({ silent: true });
+            $('worldDialog').close();
+            insertChipSnippet(field.value.trim(), false);
+          };
+          acts.append(keep, use);
+          box.append(field, acts);
+          bodyEl.append(box);
+        }
+      });
     };
     for (const item of hostAttrs) {
       const cfg = tileConfigs[item.key] || { icon: 'sparkle', color: 'var(--gold)', max: null };
       const isPoints = item.key === '积分';
       const isExp = item.key === '经验值';
+      const isCharm = item.key === '魅力';
+      const isBiz = item.key === '商业嗅觉';
       const hasGuide = Boolean(STAT_GUIDE.host[item.key]);
-      const isInsp = inspectedHostStat === item.key;
-      const isClickable = isPoints || isExp || hasGuide;
-      const tile = node(isClickable ? 'button' : 'div', 'attr-tile' + (isClickable ? ' is-clickable is-inspectable' : '') + (isInsp ? ' is-inspected' : ''));
-      if (isClickable) {
-        tile.type = 'button';
-        tile.setAttribute('aria-expanded', String(isInsp));
-        tile.onclick = () => {
-          if (hasGuide) toggleHostInspect(item.key);
-          else if (isPoints) openHub('shop');
-          else if (isExp) openHub('roster');
-        };
+      const iKey = 'host:' + item.key;
+      const isInsp = hubInspectorState?.key === iKey;
+      const tile = node('div', 'attr-tile' + (isInsp ? ' is-inspected' : ''));
+      const mainBtn = node(hasGuide ? 'button' : 'div', 'attr-tile-main' + (hasGuide ? ' is-inspectable' : '') + (isInsp ? ' is-inspected' : ''));
+      if (hasGuide) {
+        mainBtn.type = 'button';
+        mainBtn.dataset.inspectKey = iKey;
+        mainBtn.setAttribute('aria-expanded', String(isInsp));
+        mainBtn.onclick = () => toggleHostInspect(item.key);
       }
       const head = node('div', 'attr-tile-head');
       const headTitle = node('span', 'attr-tile-name');
       headTitle.append(node('span', '', item.key));
       if (hasGuide) headTitle.append(node('span', 'stat-info-dot', 'ⓘ'));
       head.append(headTitle, icon(cfg.icon, 'chip-svg'));
-      const val = node('div', 'attr-tile-val', item.raw);
-      tile.append(head, val);
-      if (isPoints) {
-        tile.append(node('div', 'attr-tile-link', isInsp ? '下方可直达系统商城' : '释义 · 兑换商城'));
-      } else if (isExp) {
-        tile.append(node('div', 'attr-tile-link', isInsp ? '下方可直达人物名册' : '释义 · 解锁被动'));
-      } else if (cfg.max && item.num !== null) {
-        const track = node('div', 'stat-track');
+
+      const valRow = node('div', 'attr-val-row');
+      valRow.append(node('div', 'attr-tile-val', item.raw));
+      if (isCharm && cTier) {
+        valRow.append(node('span', 'attr-tier-badge is-rose', cTier.name || '清俊克制'));
+      } else if (isBiz && item.num !== null) {
+        const bv = item.num;
+        const bLbl = bv >= 100 ? '掌局' : bv >= 80 ? '深局' : bv >= levTh ? '杠杆' : bv >= 30 ? '买手' : bv >= 10 ? '入门' : '初涉';
+        valRow.append(node('span', 'attr-tier-badge is-jade', bLbl));
+      }
+      mainBtn.append(head, valRow);
+
+      if (cfg.max && item.num !== null) {
+        const track = node('div', 'stat-track' + (cfg.ticks ? ' has-ticks' : ''));
         const bar = node('span', 'stat-bar');
         bar.style.width = Math.max(0, Math.min(100, (item.num / cfg.max) * 100)) + '%';
         bar.style.background = cfg.color;
         track.append(bar);
-        tile.append(track);
+        if (cfg.ticks) addTicks(track, cfg.ticks);
+        mainBtn.append(track);
       }
+      tile.append(mainBtn);
+
+      const foot = node('div', 'attr-tile-foot');
+      if (isPoints) {
+        const cta = node('button', 'attr-tile-cta', '商城兑换 ›');
+        cta.type = 'button';
+        cta.onclick = () => openHub('shop');
+        foot.append(cta);
+      } else if (isExp) {
+        const hasReady = hostGuideCtx.readyPassives.length > 0;
+        const cta = node('button', 'attr-tile-cta' + (hasReady ? ' is-ready' : ''), hasReady ? '✦ 有可升阶被动 ›' : '人物名册 ›');
+        cta.type = 'button';
+        cta.onclick = () => openHub('roster');
+        foot.append(cta);
+      } else if (isCharm && cTier) {
+        foot.append(node('span', 'attr-tile-hint', cTier.next_at ? ('下阶 ' + cTier.next_at) : '已达最高阶'));
+        if (cTier.can_save) {
+          const exBtn = node('button', 'attr-tile-cta', '常用表达 ›');
+          exBtn.type = 'button';
+          exBtn.onclick = openCharmExprInspector;
+          foot.append(exBtn);
+        }
+      } else if (isBiz && item.num !== null) {
+        const nextBiz = [10, 30, levTh, 80, 100].find(t => item.num < t);
+        foot.append(node('span', 'attr-tile-hint', nextBiz ? ('下阶 ' + nextBiz) : '全阶贯通'));
+      }
+      if (foot.children.length) tile.append(foot);
       grid.append(tile);
     }
-    if (hostAttrs.length) {
-      pane.append(grid);
-      if (inspectedHostStat && !HOST_VITAL_GUIDE_KEYS.has(inspectedHostStat) && STAT_GUIDE.host[inspectedHostStat]) {
-        const gPanel = buildStatGuidePanel('host', inspectedHostStat, hostGuideCtx, () => {
-          inspectedHostStat = '';
-          renderWorld(true);
-        });
-        if (gPanel) pane.append(gPanel);
-      }
-    }
+    if (hostAttrs.length) pane.append(grid);
 
-    // 3a. Charm 5-Tier Perks Card (Collapsible)
-    const cTier = w.host_charm_tier;
-    if (cTier) {
-      const cCard = node('details', 'hub-fold charm-tier-card');
-      const cHead = node('summary', 'hub-fold-summary');
-      const cTitleWrap = node('div', 'hub-fold-title');
-      const cSubText = cTier.summary || '随魅力升阶解锁专属被动增益';
-      cTitleWrap.append(
-        node('strong', '', '魅力阶梯 · ' + (cTier.name || '清俊克制')),
-        node('span', 'muted', cSubText)
-      );
-      const cRight = node('span', 'fold-right');
-      cRight.append(node('span', 'quest-badge', cTier.next_at ? ('魅力 ' + cTier.charm + ' → ' + cTier.next_at) : ('魅力 ' + cTier.charm + ' · 最高阶')));
-      cRight.append(node('span', 'fold-caret', '▾'));
-      cHead.append(cTitleWrap, cRight);
-      cCard.append(cHead);
-
-      const cBody = node('div', 'hub-fold-body');
-      const strip = node('div', 'intel-tier-strip');
-      for (const [th, lbl] of [[68, '68 清俊'], [75, '75 锋芒'], [85, '85 磁吸'], [95, '95 魅影']]) {
-        strip.append(node('span', 'intel-tier-pill' + ((cTier.charm ?? 70) >= th ? ' is-reached' : ''), lbl));
-      }
-      cBody.append(strip);
-      if (cTier.summary) cBody.append(node('p', 'intel-desc', cTier.summary));
-      if (cTier.can_save) {
-        const field = node('input', '');
-        field.placeholder = '常用表达 · 仅本机本档，留空保存可清除';
-        field.maxLength = 160;
-        field.value = cache.expression || '';
-        const keep = node('button', 'btn-outline', '保存表达');
-        const use = node('button', 'btn-jade', '填入草稿');
-        keep.type = use.type = 'button';
-        keep.onclick = () => {
-          cache.expression = field.value.trim();
-          save();
-          toast(storageOK ? '常用表达已更新' : '仅本次可用');
-        };
-        use.onclick = () => {
-          if (!field.value.trim()) return;
-          $('worldDialog').close();
-          insertChipSnippet(field.value.trim(), false);
-        };
-        cBody.append(field, keep, use);
-      }
-      cCard.append(cBody);
-      pane.append(cCard);
-    }
-
+    // 3a. Horizontal Specialization Skill Slots + Milestone Badge Strip (w.growth)
     if (w.growth) {
       const g = w.growth;
       const fold = node('details', 'hub-fold intel-section');
+      fold.dataset.foldId = 'host:growth';
       if ('host:growth' in rosterFoldOpenState) fold.open = Boolean(rosterFoldOpenState['host:growth']);
       fold.addEventListener('toggle', () => { rosterFoldOpenState['host:growth'] = fold.open; });
-      fold.append(node('summary','hub-fold-summary',`成就 ${g.records.length} · 横向专精 · ${expVal} 经验`));
-      fold.append(node('p','intel-desc',g.locked ? '本场已准备，转场或过夜可换。' : '每场准备一项，首次可免费试用一次。转场或过夜试用结束。'));
-      for (const sk of g.choices) {
-        const line = node('div','intel-desc');
-        line.append(node('strong','',sk.name + (sk.active ? (sk.snippet ? ' · 待触发' : ' · 本场已用') : '')));
-        const button = (label, mode, disabled) => {
-          const b = node('button', mode === 'buy' ? 'btn-jade compact-btn' : 'btn-outline compact-btn', label);
-          b.type = 'button';
-          b.disabled = disabled || shopBusy || !canTransactDeterministic();
-          b.onclick = async () => {
-            if (shopBusy || !canTransactDeterministic()) return;
-            shopBusy = true;
-            renderWorld(true);
-            try {
-              await runWithClusterSealRetry(() => api('skill/specialize',{request_id:makeReqId('spec'),base_revision:snapshot.revision,save_epoch:cache.epoch,spec_id:sk.id,mode}));
-              toast(sk.name + (mode==='buy' ? '已掌握' : '已准备'));
-            } catch (e) { if (!e?.__sealHandled) toast(e.message); }
-            finally { shopBusy=false; await restore(); renderWorld(true); }
+      const gHead = node('summary', 'hub-fold-summary');
+      const gTitle = node('div', 'hub-fold-title');
+      gTitle.append(
+        node('strong', '', '横向专精与成就'),
+        node('span', 'muted', g.locked ? '本场已准备 · 转场或过夜可换' : (g.free ? '本场可准备一项 · 含免费首试' : '每场可准备一项专精'))
+      );
+      const gRight = node('span', 'fold-right');
+      gRight.append(node('span', 'quest-badge', `成就 ${g.records.length}`), node('span', 'fold-caret', '▾'));
+      gHead.append(gTitle, gRight);
+      fold.append(gHead);
+
+      const gBody = node('div', 'hub-fold-body');
+      const specGrid = node('div', 'skill-slot-grid');
+      const runSpecialize = async (sk, mode) => {
+        if (shopBusy || !canTransactDeterministic()) return;
+        haptic(12);
+        shopBusy = true;
+        renderWorld(true);
+        try {
+          await runWithClusterSealRetry(() => api('skill/specialize', {
+            request_id: makeReqId('spec'),
+            base_revision: snapshot.revision,
+            save_epoch: cache.epoch,
+            spec_id: sk.id,
+            mode
+          }));
+          uiCue('reward', { force: true });
+          spawnHubDeltaFloat(mode === 'buy' ? ('-' + sk.cost + ' EXP · 掌握「' + sk.name + '」') : ('✦ 已准备「' + sk.name + '」'), 'jade');
+          bumpHubNumerals();
+          toast(sk.name + (mode === 'buy' ? '已掌握' : '已准备'));
+        } catch (e) {
+          uiCue('warn', { force: true });
+          if (!e?.__sealHandled) toast(e.message);
+        } finally {
+          shopBusy = false;
+          await restore();
+          renderWorld(true);
+        }
+      };
+      const openSpecInspector = (specId) => {
+        const key = 'host:spec:' + specId;
+        const renderSpecBody = (bodyEl, wNow, panelsNow) => {
+          const gNow = wNow?.growth || g;
+          const skNow = (gNow.choices || []).find(c => c.id === specId);
+          if (!skNow) return;
+          const curExp = panelsNow?.['系统宿主']?.stats?.['经验值']?.num ?? expVal;
+          const list = node('div', 'inspector-ledger-list');
+          const statusTxt = skNow.active ? (skNow.snippet ? '✦ 待触发（本场已准备）' : '本场已用（转场或过夜重置）') : (skNow.owned ? '✓ 已掌握' : `未掌握 · 需 ${skNow.cost} EXP（当前 ${curExp}）`);
+          const rStatus = node('div', 'inspector-ledger-row');
+          rStatus.append(node('strong', '', '当前状态'), node('span', '', statusTxt));
+          list.append(rStatus);
+          if (skNow.effect) list.append(node('p', 'inspector-ledger-note', skNow.effect));
+          if (skNow.snippet) list.append(node('p', 'inspector-ledger-note', '✦ 本场触发提示：' + skNow.snippet));
+          const acts = node('div', 'wardrobe-item-actions');
+          const mkBtn = (label, mode, disabled) => {
+            const b = node('button', mode === 'buy' ? 'btn-jade' : 'btn-outline', label);
+            b.type = 'button';
+            b.disabled = disabled || shopBusy || !canTransactDeterministic();
+            b.onclick = () => void runSpecialize(skNow, mode);
+            acts.append(b);
           };
-          line.append(b);
+          if (!skNow.owned && gNow.free) mkBtn('免费试用', 'try', gNow.locked);
+          if (!skNow.owned) mkBtn('掌握 · ' + skNow.cost + ' EXP', 'buy', curExp < skNow.cost);
+          else mkBtn(skNow.active ? '本场已准备' : '准备本场', 'equip', gNow.locked || skNow.active);
+          if (!skNow.owned && curExp < skNow.cost) {
+            acts.append(node('span', 'shop-reason-hint', '还差 ' + (skNow.cost - curExp) + ' 经验'));
+          }
+          bodyEl.append(list, acts);
         };
-        if (sk.effect) line.append(node('p','muted',sk.effect));
-        if (sk.snippet) line.append(node('p','',sk.snippet));
-        if (!sk.owned && expVal < sk.cost) line.append(node('span','muted',' · 还差 '+(sk.cost-expVal)+' 经验'));
-        if (!sk.owned && g.free) button('免费试用','try',g.locked);
-        if (!sk.owned) button('掌握 · '+sk.cost+' 经验','buy',expVal<sk.cost);
-        else button('准备','equip',g.locked || sk.active);
-        fold.append(line);
+        const sk0 = (g.choices || []).find(c => c.id === specId);
+        if (!sk0) return;
+        haptic(8);
+        openHubInspector({
+          key,
+          tab: 'host',
+          title: '横向专精 · ' + sk0.name,
+          subtitle: g.locked ? '本场已准备 · 转场或过夜可换' : '点击下方按钮试用、掌握或准备',
+          buildBody: bodyEl => renderSpecBody(bodyEl, snapshot?.world, snapshot?.world ? parsePanels(snapshot.world.panels) : panels),
+          refresh: (wNow, pNow) => {
+            const b = $('hubInspectorBody');
+            if (!b) return;
+            b.replaceChildren();
+            renderSpecBody(b, wNow, pNow);
+          }
+        });
+      };
+      for (const sk of (g.choices || [])) {
+        const isTriggered = Boolean(sk.active && sk.snippet);
+        const isUsed = Boolean(sk.active && !sk.snippet);
+        const isReady = !sk.owned && expVal >= sk.cost;
+        const iKey = 'host:spec:' + sk.id;
+        const slot = node(
+          'button',
+          'skill-slot'
+            + (isTriggered ? ' is-active' : '')
+            + (isUsed ? ' is-cooldown' : '')
+            + (sk.owned && !sk.active ? ' is-held' : '')
+            + (isReady ? ' is-ready' : '')
+            + (hubInspectorState?.key === iKey ? ' is-inspected' : '')
+        );
+        slot.type = 'button';
+        slot.dataset.inspectKey = iKey;
+        slot.setAttribute('aria-expanded', String(hubInspectorState?.key === iKey));
+        slot.onclick = () => openSpecInspector(sk.id);
+        const sTop = node('div', 'skill-slot-top');
+        const stLbl = isTriggered ? '✦ 待触发' : (isUsed ? '本场已用' : (sk.owned ? '✓ 已掌握' : (sk.cost + ' EXP')));
+        sTop.append(
+          node('strong', 'skill-slot-name', sk.name),
+          node('span', 'skill-slot-tag' + (isTriggered || isReady ? ' is-gold' : (sk.owned ? ' is-jade' : '')), stLbl)
+        );
+        slot.append(sTop);
+        if (sk.effect || sk.snippet) {
+          slot.append(node('span', 'skill-slot-brief', sk.snippet || sk.effect));
+        }
+        specGrid.append(slot);
       }
-      const milestoneRecs = g.records.filter(r => r.category === 'milestone');
-      const visitRecs = g.records.filter(r => r.category !== 'milestone');
-      for (const r of milestoneRecs) fold.append(node('p','intel-desc',`✦ 羁绊里程碑 · ${r.name} · ${r.actor} · 第${r.round}次行动`));
-      for (const r of visitRecs) fold.append(node('p','intel-desc',`${r.name} · ${r.actor} · 第${r.round}次行动`));
+      gBody.append(specGrid);
+
+      if (Array.isArray(g.records) && g.records.length) {
+        const milestoneRecs = g.records.filter(r => r.category === 'milestone');
+        const visitRecs = g.records.filter(r => r.category !== 'milestone');
+        const strip = node('div', 'badge-strip');
+        for (const r of [...milestoneRecs, ...visitRecs]) {
+          const isMs = r.category === 'milestone';
+          const bChip = node('button', 'achievement-badge' + (isMs ? ' is-milestone' : ''), (isMs ? '✦ ' : '') + r.name);
+          bChip.type = 'button';
+          bChip.onclick = () => {
+            haptic(6);
+            openHubInspector({
+              key: 'host:rec:' + r.name + ':' + r.round,
+              tab: 'host',
+              title: (isMs ? '✦ 羁绊里程碑 · ' : '成就印记 · ') + r.name,
+              subtitle: `${r.actor || '主角'} · 第 ${r.round || 0} 次行动`,
+              buildBody: bodyEl => {
+                const list = node('div', 'inspector-ledger-list');
+                const row1 = node('div', 'inspector-ledger-row');
+                row1.append(node('strong', '', '触发人物'), node('span', '', r.actor || '主角'));
+                const row2 = node('div', 'inspector-ledger-row');
+                row2.append(node('strong', '', '达成节点'), node('span', '', `第 ${r.round || 0} 次行动`));
+                list.append(row1, row2);
+                bodyEl.append(list);
+              }
+            });
+          };
+          strip.append(bChip);
+        }
+        gBody.append(strip);
+      }
+      fold.append(gBody);
       pane.append(fold);
     }
 
-    // 3a-2. Host Global EXP Skills Card (Plan B: Commerce / Stealth / Pacing / Insight)
+    // 3a-2. Host Global EXP Skills Grid (2x2 mobile / 4-col desktop · tap slot for inspector & unlock)
     if (Array.isArray(w.host_skills) && w.host_skills.length) {
       const unlockedCnt = w.host_skills.filter(s => s.unlocked).length;
       const skSec = node('details', 'hub-fold intel-section');
+      skSec.dataset.foldId = 'host:skills';
       if ('host:skills' in rosterFoldOpenState) skSec.open = Boolean(rosterFoldOpenState['host:skills']);
       skSec.addEventListener('toggle', () => { rosterFoldOpenState['host:skills'] = skSec.open; });
       const skHead = node('summary', 'hub-fold-summary');
       const skTitle = node('div', 'hub-fold-title');
       skTitle.append(
         node('strong', '', '宿主全局专长（经验解锁）'),
-        node('span', 'muted', '已掌握 ' + unlockedCnt + ' / ' + w.host_skills.length + ' 项 · 当前可用 ' + expVal + ' EXP')
+        node('span', 'muted', '已掌握 ' + unlockedCnt + ' / ' + w.host_skills.length + ' 项 · 可用 ' + expVal + ' EXP')
       );
       const skRight = node('span', 'fold-right');
       skRight.append(node('span', 'quest-badge', '全局生效'), node('span', 'fold-caret', '▾'));
@@ -15243,31 +15695,80 @@
       skSec.append(skHead);
 
       const skBody = node('div', 'hub-fold-body');
+      const skGrid = node('div', 'skill-slot-grid is-four');
+      const openHostSkillInspector = (skillId) => {
+        const key = 'host:skill:' + skillId;
+        const renderSkBody = (bodyEl, wNow, panelsNow) => {
+          const skNow = (wNow?.host_skills || w.host_skills || []).find(s => s.id === skillId);
+          if (!skNow) return;
+          const curExp = panelsNow?.['系统宿主']?.stats?.['经验值']?.num ?? expVal;
+          const list = node('div', 'inspector-ledger-list');
+          const r1 = node('div', 'inspector-ledger-row');
+          r1.append(node('strong', '', '所属轨道'), node('span', '', skNow.track || '全局'));
+          const r2 = node('div', 'inspector-ledger-row');
+          r2.append(node('strong', '', '解锁状态'), node('span', '', skNow.unlocked ? '✓ 已激活（全存档生效）' : `需 ${skNow.cost} EXP · 当前 ${curExp} EXP`));
+          list.append(r1, r2);
+          if (skNow.effect) list.append(node('p', 'inspector-ledger-note', skNow.effect));
+          bodyEl.append(list);
+          if (!skNow.unlocked) {
+            const acts = node('div', 'wardrobe-item-actions');
+            const canBuySk = curExp >= Number(skNow.cost) && canTransactDeterministic();
+            const btn = node('button', 'btn-jade', shopBusy ? '解锁中…' : ('解锁专长 · ' + skNow.cost + ' EXP'));
+            btn.type = 'button';
+            btn.disabled = !canBuySk;
+            btn.onclick = () => void unlockHostSkill(skNow);
+            acts.append(btn);
+            if (curExp < Number(skNow.cost)) {
+              acts.append(node('span', 'shop-reason-hint', '还差 ' + (Number(skNow.cost) - curExp) + ' EXP'));
+            }
+            bodyEl.append(acts);
+          }
+        };
+        const sk0 = w.host_skills.find(s => s.id === skillId);
+        if (!sk0) return;
+        haptic(8);
+        openHubInspector({
+          key,
+          tab: 'host',
+          title: sk0.name,
+          subtitle: `${sk0.track || '全局专长'} · ${sk0.unlocked ? '已激活' : (sk0.cost + ' EXP 解锁')}`,
+          buildBody: bodyEl => renderSkBody(bodyEl, snapshot?.world, snapshot?.world ? parsePanels(snapshot.world.panels) : panels),
+          refresh: (wNow, pNow) => {
+            const b = $('hubInspectorBody');
+            if (!b) return;
+            b.replaceChildren();
+            renderSkBody(b, wNow, pNow);
+          }
+        });
+      };
       for (const sk of w.host_skills) {
-        const row = node('div', 'intel-card' + (sk.unlocked ? ' is-held' : ''));
-        const top = node('div', 'intel-top');
-        top.append(
-          node('strong', 'intel-name', sk.name),
-          node('span', 'intel-req', sk.track + ' · ' + sk.cost + ' EXP')
+        const isReady = !sk.unlocked && expVal >= Number(sk.cost);
+        const iKey = 'host:skill:' + sk.id;
+        const slot = node(
+          'button',
+          'skill-slot'
+            + (sk.unlocked ? ' is-held' : '')
+            + (isReady ? ' is-ready' : '')
+            + (hubInspectorState?.key === iKey ? ' is-inspected' : '')
         );
-        row.append(top, node('p', 'intel-desc', sk.effect));
-        if (sk.unlocked) {
-          row.append(node('span', 'intel-status is-held', '✓ 已激活（全存档生效）'));
-        } else {
-          const canBuySk = expVal >= Number(sk.cost) && canTransactDeterministic();
-          const btn = node('button', 'btn-jade', shopBusy ? '解锁中…' : ('解锁专长 · ' + sk.cost + ' EXP'));
-          btn.type = 'button';
-          btn.disabled = !canBuySk;
-          btn.onclick = () => void unlockHostSkill(sk);
-          row.append(btn);
-        }
-        skBody.append(row);
+        slot.type = 'button';
+        slot.dataset.inspectKey = iKey;
+        slot.setAttribute('aria-expanded', String(hubInspectorState?.key === iKey));
+        slot.onclick = () => openHostSkillInspector(sk.id);
+        const sTop = node('div', 'skill-slot-top');
+        sTop.append(
+          node('span', 'skill-slot-track', sk.track || '全局'),
+          node('span', 'skill-slot-tag' + (sk.unlocked ? ' is-jade' : (isReady ? ' is-gold' : '')), sk.unlocked ? '✓ 已激活' : (sk.cost + ' EXP'))
+        );
+        slot.append(sTop, node('strong', 'skill-slot-name', sk.name), node('span', 'skill-slot-brief', sk.effect || ''));
+        skGrid.append(slot);
       }
+      skBody.append(skGrid);
       skSec.append(skBody);
       pane.append(skSec);
     }
 
-    // 3b. Commercial Sense, One-Time Intel & Business Leverage Card (Collapsible)
+    // 3b. Commercial Sense, Tactical Strips & Compact Intel Dossiers
     const intel = w.intel;
     if (intel && Array.isArray(intel.catalog) && intel.catalog.length) {
       const bizVal = host.stats['商业嗅觉']?.num ?? 0;
@@ -15296,7 +15797,7 @@
       const hasLevPlusBanner = Array.isArray(w.host_skills) && w.host_skills.some(s => (s.id === 'biz_mastery' || s.id === 'biz_leverage_plus') && s.unlocked);
       const levBarTh = hasLevPlusBanner ? 45 : 60;
       const tierStrip = node('div', 'intel-tier-strip is-five');
-      for (const [th, lbl] of [[10, '10 入门'], [30, '30 买手'], [levBarTh, levBarTh + ' 杠杆/公关'], [80, '80 深局反制'], [100, '100 继承者掌局']]) {
+      for (const [th, lbl] of [[10, '10 入门'], [30, '30 买手'], [levBarTh, levBarTh + ' 杠杆/公关'], [80, '80 深局反制'], [100, '100 掌局']]) {
         tierStrip.append(node('span', 'intel-tier-pill' + (bizVal >= th ? ' is-reached' : ''), lbl));
       }
       iBody.append(tierStrip);
@@ -15305,104 +15806,167 @@
       if (bizConcDisc < 1) {
         const dPct = Math.round(bizConcDisc * 100);
         const dStr = dPct % 10 === 0 ? String(dPct / 10) : (dPct / 10).toFixed(1);
-        const discLine = node('div', 'muted', '◈ 商界人脉红利：私人买手黑卡渠道已自动享 ' + dStr + ' 折' + (bizVal >= 80 ? ' · 越界掉好感减罚 ' + (bizVal >= 100 ? '25%' : '15%') : '') + (bizVal >= 100 ? ' · 溢出自动 1:2 转积分' : ''));
-        iBody.append(discLine);
+        const perks = ['买手黑卡 ' + dStr + ' 折'];
+        if (bizVal >= 80) perks.push('越界掉好感 -' + (bizVal >= 100 ? '25%' : '15%'));
+        if (bizVal >= 100) perks.push('溢出 1:2 转积分');
+        const bRow = node('div', 'shop-balance-badges');
+        for (const pk of perks) bRow.append(node('span', 'shop-bal-chip is-gold', '◈ ' + pk));
+        iBody.append(bRow);
       }
 
       const levCapTxt = hasLevPlusBanner ? '14' : '10';
       const levCountTxt = hasLevPlusBanner ? '4' : '3';
+      const mkTacticalStrip = (key, toneCls, titleTxt, subTxt, detailTxt, actionBtn) => {
+        const bar = node('div', 'tactical-bar' + (toneCls ? (' ' + toneCls) : ''));
+        const left = node('div', 'tactical-bar-info');
+        left.append(node('strong', '', titleTxt));
+        if (subTxt) left.append(node('span', '', subTxt));
+        const right = node('div', 'tactical-bar-acts');
+        const infoBtn = node('button', 'pref-info-btn', 'ⓘ');
+        infoBtn.type = 'button';
+        infoBtn.dataset.inspectKey = key;
+        infoBtn.setAttribute('aria-label', titleTxt + '说明');
+        infoBtn.onclick = () => {
+          haptic(6);
+          openHubInspector({
+            key,
+            tab: 'host',
+            title: titleTxt,
+            subtitle: subTxt || '商业战术细则',
+            buildBody: bodyEl => bodyEl.append(node('p', 'inspector-ledger-note', detailTxt))
+          });
+        };
+        if (actionBtn) right.append(actionBtn);
+        right.append(infoBtn);
+        bar.append(left, right);
+        return bar;
+      };
+
       if (levCharges > 0) {
-        const shieldBanner = node('div', 'leverage-banner');
-        shieldBanner.append(node('span', '', '商业杠杆护盾生效中：剩余 ' + levCharges + ' 次（后续 C 烈度自动减半越界掉好感并压制至多 ' + levCapTxt + ' 点非目击警惕，非 C 烈度不消耗）'));
-        iBody.append(shieldBanner);
+        iBody.append(mkTacticalStrip(
+          'host:intel:shield',
+          'is-held',
+          `🛡 杠杆护盾 · 余 ${levCharges} 次`,
+          `C 烈度自动护航`,
+          `后续 C 烈度互动自动减半越界掉好感，并压制至多 ${levCapTxt} 点非目击警惕；非 C 烈度不消耗次数。`,
+          null
+        ));
       }
 
       if (armedId) {
         const armedItem = intel.catalog.find(x => x.id === armedId);
-        const banner = node('div', 'leverage-banner');
-        banner.append(node('span', '', '商业杠杆已预备：「' + (armedItem ? armedItem.name : armedId) + '」（下次 C 烈度展开 ' + levCountTxt + ' 次越界护盾并压制至多 ' + levCapTxt + ' 点非目击警惕，非 C 烈度不浪费）'));
-        const disarmBtn = node('button', 'btn-outline', '取消预备');
+        const disarmBtn = node('button', 'btn-outline is-tiny', '取消');
         disarmBtn.type = 'button';
         disarmBtn.disabled = !canTransactDeterministic();
         disarmBtn.onclick = () => void toggleBusinessLeverage('disarm', '');
-        banner.append(disarmBtn);
-        iBody.append(banner);
+        iBody.append(mkTacticalStrip(
+          'host:intel:armed',
+          'is-armed',
+          `⚖ 杠杆已预备 · ${armedItem ? armedItem.name : armedId}`,
+          `下回 C 烈度 +${levCountTxt} 护盾`,
+          `下次 C 烈度展开 ${levCountTxt} 次越界护盾并压制至多 ${levCapTxt} 点非目击警惕，非 C 烈度不浪费。`,
+          disarmBtn
+        ));
       }
 
-      // Daily Zero-Stamina Capital PR Vigilance Suppression (unlocked at >= levMin)
       const vigTargets = Array.isArray(w.vigilance?.targets) ? w.vigilance.targets : [];
       const maxVigNow = Math.max(0, ...vigTargets.map(t => Number(t.vigilance) || 0));
       const canLowerVigilance = vigTargets.some(t => Number(t.vigilance) > (Number(t.discovery) >= 3 ? 50 : 0));
       const prAmt = Number(intel.pr_suppress_amount || (bizVal >= 100 ? 28 : (bizVal >= 80 ? 18 : 10)));
       const prUsed = Boolean(intel.pr_suppress_used_today);
       if (bizVal >= levMin) {
-        const prBanner = node('div', 'leverage-banner');
-        const prDesc = '🛡️ 资本公关 · 压制风声（每日 1 次 · 0 体力）：警惕最多降低 ' + prAmt
-          + '，保留目击与警惕底线'
-          + '（当前最高警惕 ' + maxVigNow + (prUsed ? ' · 今日已动用，明日刷新' : '') + '）';
-        prBanner.append(node('span', '', prDesc));
-        const prBtn = node('button', prUsed ? 'btn-outline' : 'btn-jade', prUsed ? '今日已公关' : ('压制风声 -' + prAmt));
+        const prBtn = node('button', (prUsed ? 'btn-outline' : 'btn-jade') + ' is-tiny', prUsed ? '今日已用' : ('压制 -' + prAmt));
         prBtn.type = 'button';
         prBtn.disabled = prUsed || shopBusy || !canTransactDeterministic() || !canLowerVigilance;
         prBtn.onclick = () => void prSuppressVigilance();
-        prBanner.append(prBtn);
-        iBody.append(prBanner);
+        iBody.append(mkTacticalStrip(
+          'host:intel:pr',
+          prUsed ? 'is-cooldown' : '',
+          `🛡 资本公关 · 警惕 -${prAmt}`,
+          `最高警惕 ${maxVigNow}${prUsed ? ' · 明日重置' : ' · 每日1次'}`,
+          `每日 1 次零体力压制风声：使各目标警惕最多降低 ${prAmt}，保留目击记录与对应警惕底线。`,
+          prBtn
+        ));
       }
 
-      // Daily Zero-Stamina Renewable Commercial Chip (keeps Leverage Shield alive after all 3 one-time intel items are consumed)
       const allConsumed = Boolean(intel.all_catalog_consumed) || (intel.catalog.length > 0 && intel.catalog.every(it => consumedSet.has(it.id)));
       const refillUsed = Boolean(intel.leverage_refill_used_today);
       if (bizVal >= levMin && allConsumed && !heldSet.size && levCharges === 0 && !armedId) {
-        const rfBanner = node('div', 'leverage-banner');
-        rfBanner.append(node('span', '', '⚖️ 再生商战暗牌（每日 1 次 · 0 体力）：主线一次性情报已用尽，可借商界人脉每日再生暗牌直接展开 ' + levCountTxt + ' 次商业杠杆护盾' + (refillUsed ? '（今日已充能，明日刷新）' : '')));
-        const rfBtn = node('button', refillUsed ? 'btn-outline' : 'btn-gold', refillUsed ? '今日已充能' : ('整理暗牌 · 展开' + levCountTxt + '次护盾'));
+        const rfBtn = node('button', (refillUsed ? 'btn-outline' : 'btn-gold') + ' is-tiny', refillUsed ? '今日已充' : ('展开 +' + levCountTxt));
         rfBtn.type = 'button';
         rfBtn.disabled = refillUsed || shopBusy || !canTransactDeterministic();
         rfBtn.onclick = () => void refillBusinessLeverage();
-        rfBanner.append(rfBtn);
-        iBody.append(rfBanner);
+        iBody.append(mkTacticalStrip(
+          'host:intel:refill',
+          refillUsed ? 'is-cooldown' : '',
+          `⚖ 再生商战暗牌`,
+          `每日1次 · +${levCountTxt}次护盾`,
+          `主线一次性情报已用尽，可借商界人脉每日再生暗牌，零体力直接展开 ${levCountTxt} 次商业杠杆护盾。`,
+          rfBtn
+        ));
       }
 
+      const dossierGrid = node('div', 'intel-dossier-grid');
       for (const it of intel.catalog) {
         const isHeld = heldSet.has(it.id);
         const isConsumed = consumedSet.has(it.id);
+        const isThisArmed = isHeld && armedId === it.id;
         const bizOk = bizVal >= (it.min_biz || 0);
         const abOk = suAb >= (it.min_su_ab_contacts || 0);
         const canAcquire = !isHeld && !isConsumed && it.verified && bizOk && abOk;
 
-        const ic = node('article', 'intel-card' + (isHeld ? ' is-held' : '') + (isConsumed ? ' is-consumed' : ''));
-        const cTop = node('div', 'intel-head');
-        const badgeText = isHeld ? (armedId === it.id ? '持有中 · 杠杆已预备' : '持有中')
-          : isConsumed ? '已消耗作废'
-          : canAcquire ? '可整理入库'
-          : '未解锁';
-        cTop.append(node('strong', '', it.name), node('span', 'item-tag' + (isHeld ? ' is-effect' : ''), badgeText));
-        ic.append(cTop);
-
-        const reqParts = ['嗅觉 ≥ ' + it.min_biz, it.source_round ? `第${it.source_round}次行动核实` : (it.verified ? '已核实' : '待核实原件')];
-        if (it.min_su_ab_contacts > 0) reqParts.push('苏婉青A/B接触 ' + suAb + '/' + it.min_su_ab_contacts);
-        ic.append(
-          node('p', 'intel-desc', it.effect_summary),
-          node('span', 'muted', '门槛：' + reqParts.join(' · '))
+        const ic = node(
+          'article',
+          'intel-dossier-row'
+            + (isHeld ? ' is-held' : '')
+            + (isThisArmed ? ' is-armed' : '')
+            + (isConsumed ? ' is-consumed' : '')
         );
+        const cTop = node('div', 'intel-head');
+        const badgeText = isThisArmed ? '✦ 已预备' : (isHeld ? '持有中' : (isConsumed ? '已消耗' : (canAcquire ? '可入库' : '未解锁')));
+        const nameBtn = node('button', 'intel-title-btn');
+        nameBtn.type = 'button';
+        const dKey = 'host:intel:' + it.id;
+        nameBtn.dataset.inspectKey = dKey;
+        nameBtn.append(node('strong', '', it.name), node('span', 'stat-info-dot', 'ⓘ'));
+        const reqParts = ['嗅觉 ≥ ' + it.min_biz, it.source_round ? `第${it.source_round}动核实` : (it.verified ? '已核实' : '待核实')];
+        if (it.min_su_ab_contacts > 0) reqParts.push('苏婉青接触 ' + suAb + '/' + it.min_su_ab_contacts);
+        nameBtn.onclick = () => {
+          haptic(6);
+          openHubInspector({
+            key: dKey,
+            tab: 'host',
+            title: '商业情报 · ' + it.name,
+            subtitle: badgeText + ' · ' + reqParts.join(' · '),
+            buildBody: bodyEl => {
+              const list = node('div', 'inspector-ledger-list');
+              if (it.effect_summary) list.append(node('p', 'inspector-ledger-note', it.effect_summary));
+              const rReq = node('div', 'inspector-ledger-row');
+              rReq.append(node('strong', '', '解锁门槛'), node('span', '', reqParts.join(' · ')));
+              list.append(rReq);
+              bodyEl.append(list);
+            }
+          });
+        };
+        cTop.append(nameBtn, node('span', 'item-tag' + (isHeld ? ' is-effect' : ''), badgeText));
+        ic.append(cTop, node('div', 'intel-req-line', reqParts.join(' · ')));
 
         const acts = node('div', 'intel-actions');
         if (!isHeld && !isConsumed) {
-          const acqBtn = node('button', 'btn-jade', canAcquire ? '整理入库 · 0体力' : '尚未达成门槛');
+          const acqBtn = node('button', (canAcquire ? 'btn-jade' : 'btn-outline') + ' is-tiny', canAcquire ? '整理入库' : '未达门槛');
           acqBtn.type = 'button';
           acqBtn.disabled = !canAcquire || !canTransactDeterministic();
           acqBtn.onclick = () => void acquireIntel(it.id);
           acts.append(acqBtn);
         } else if (isHeld) {
           if (bizVal >= levMin) {
-            const isThisArmed = armedId === it.id;
-            const levBtn = node('button', isThisArmed ? 'btn-outline' : 'btn-jade', isThisArmed ? '取消商业杠杆' : '预备商业杠杆 · 0体力');
+            const levBtn = node('button', (isThisArmed ? 'btn-outline' : 'btn-jade') + ' is-tiny', isThisArmed ? '取消杠杆' : '预备杠杆');
             levBtn.type = 'button';
             levBtn.disabled = !canTransactDeterministic();
             levBtn.onclick = () => void toggleBusinessLeverage(isThisArmed ? 'disarm' : 'arm', it.id);
             acts.append(levBtn);
           }
-          const cueBtn = node('button', 'btn-outline', '带入对话亮牌');
+          const cueBtn = node('button', 'btn-outline is-tiny', '对话亮牌');
           cueBtn.type = 'button';
           cueBtn.onclick = () => {
             haptic(10);
@@ -15430,25 +15994,17 @@
           acts.append(cueBtn);
         }
         if (acts.children.length) ic.append(acts);
-        iBody.append(ic);
+        dossierGrid.append(ic);
       }
+      iBody.append(dossierGrid);
       iSec.append(iBody);
       pane.append(iSec);
     }
 
-    // 4. Compact Chronicle Stats Bar
-    const summary = node('section', 'host-chronicle-strip');
-    const effActions = Math.max(Number(w?.progression?.runtime?.action_index || 0), Number(w?.interaction?.actions || 0));
-    summary.append(
-      node('strong', '', w.interaction.count + ' 段已存剧情 · ' + effActions + ' 次行动'),
-      node('span', 'muted', pg ? '跨零点或不够最低行动费用时收束回合' : '正式演播存档')
-    );
-    pane.append(summary);
-
     return pane;
   }
 
-  let familyGraphOpen = true;
+  let familyGraphOpen = false;
 
   function buildFamilyGraphCard(w) {
     const unlocked = getUnlockedSecretSet(w);
@@ -15461,9 +16017,11 @@
 
     const sum = node('summary', 'family-graph-summary');
     const sumLeft = node('div', 'family-graph-title-wrap');
+    const hereCount = [...castNow].filter(n => n && n !== '徐志北').length;
+    const subParts = [hereCount ? `此刻同场 ${hereCount} 人` : '点击展开人物关系', unlocked.size ? `已破暗线 ${unlocked.size}` : '遗嘱审核余 1 年'];
     sumLeft.append(
       node('strong', '', '徐家五人关系图谱'),
-      node('span', 'muted', '点选人物直达档案 · 遗嘱审核余 1 年')
+      node('span', 'muted', subParts.join(' · '))
     );
     sum.append(sumLeft, node('span', 'family-graph-caret', '展开/收起'));
     wrap.append(sum);
@@ -15726,20 +16284,13 @@
     if (locObj && meta.hasPortrait) {
       const locNote = node('div', 'meta-chip');
       locNote.style.width = 'fit-content';
-      locNote.append(icon('map', 'chip-svg'), node('span', '', locObj.location + (locObj.reason ? ' · ' + locObj.reason : '')));
+      locNote.append(icon('map', 'chip-svg'), node('span', '', placeShortLabel(locObj.location) + (locObj.reason ? ' · ' + locObj.reason : '')));
       body.append(locNote);
     }
 
-    // Check if character supports 5-axis SVG Radar Chart
+    // Check if character supports 5-axis SVG Radar Chart & Bounded Stat Bars
     const radarKeys = ['好感', '羞耻', '体力', '欲望', '堕落'];
     const hasRadar = radarKeys.filter(k => charPanel.stats[k]?.num !== null && charPanel.stats[k]?.num !== undefined).length >= 3;
-    if (hasRadar) {
-      const radarWrap = node('div', 'radar-wrap');
-      radarWrap.append(buildRadarSvg(charPanel.stats, meta.accent));
-      body.append(radarWrap);
-    }
-
-    // Animated Stat Bars for Bounded Numeric Metrics
     const barMeta = {
       '好感': 'linear-gradient(90deg, #b86a5e, #e49c8d)',
       '羞耻': 'linear-gradient(90deg, #b99968, #f0d7a8)',
@@ -15747,84 +16298,126 @@
       '欲望': 'linear-gradient(90deg, #9f4448, #df7278)',
       '堕落': 'linear-gradient(90deg, #7d4a69, #c484a7)'
     };
-    const charBuffs = w.buffs?.[name] || [];
-    const rawPassiveForGuide = charPanel.stats['被动']?.raw || 'Lv.0';
-    const passiveLvM = /Lv\.(\d+)/.exec(rawPassiveForGuide);
-    const passiveLvNum = passiveLvM ? Number(passiveLvM[1]) : 0;
-    const depNum = charPanel.stats['堕落']?.num ?? 0;
-    const isPregBool = charPanel.stats['怀孕']?.bool === true;
-    const depCoef = 0.6;
-    const baseShameCap = Math.max(0, 100 - Math.floor(depNum * depCoef));
-    const charControlVal = PEOPLE.includes(name) ? heroineControlValue(w, name) : 0;
-    const charGuideCtx = {
-      name,
-      aff: charPanel.stats['好感']?.num ?? 0,
-      shame: charPanel.stats['羞耻']?.num ?? 0,
-      stamina: charPanel.stats['体力']?.num ?? 0,
-      des: charPanel.stats['欲望']?.num ?? 0,
-      dep: depNum,
-      passiveLv: passiveLvNum,
-      isPreg: isPregBool,
-      shameCap: isPregBool ? Math.min(35, baseShameCap) : baseShameCap,
-      hasFluidLock: charBuffs.some(b => isFluidLock(b)),
-      control: charControlVal,
-      relation: w.relation_options?.[name] || {},
-      phys: w.physiology?.[name] || null
+    const buildCharGuideCtx = (wNow, panelsNow) => {
+      const cp = panelsNow?.[name] || charPanel;
+      const cBuffs = wNow?.buffs?.[name] || [];
+      const rawP = cp.stats['被动']?.raw || 'Lv.0';
+      const pM = /Lv\.(\d+)/.exec(rawP);
+      const dNum = cp.stats['堕落']?.num ?? 0;
+      const preg = cp.stats['怀孕']?.bool === true;
+      const baseCap = Math.max(0, 100 - Math.floor(dNum * 0.6));
+      return {
+        name,
+        aff: cp.stats['好感']?.num ?? 0,
+        shame: cp.stats['羞耻']?.num ?? 0,
+        stamina: cp.stats['体力']?.num ?? 0,
+        des: cp.stats['欲望']?.num ?? 0,
+        dep: dNum,
+        passiveLv: pM ? Number(pM[1]) : 0,
+        isPreg: preg,
+        shameCap: preg ? Math.min(35, baseCap) : baseCap,
+        hasFluidLock: cBuffs.some(b => isFluidLock(b)),
+        control: PEOPLE.includes(name) ? heroineControlValue(wNow, name) : 0,
+        relation: wNow?.relation_options?.[name] || {},
+        phys: wNow?.physiology?.[name] || null
+      };
     };
+    const charGuideCtx = buildCharGuideCtx(w, panels);
+    const charBuffs = w.buffs?.[name] || [];
+    const charControlVal = charGuideCtx.control;
     if (PEOPLE.includes(name)) body.prepend(relationLedger(charGuideCtx, w.passive_tiers));
     const toggleCharInspect = key => {
       haptic(8);
-      inspectedCharStat = inspectedCharStat === key ? '' : key;
-      renderWorld(true);
+      openStatGuideInspector('char', key, (wNow, pNow) => buildCharGuideCtx(wNow || w, pNow || panels), 'roster', name);
     };
 
     const barItems = name === '徐承邺' ? [] : charPanel.ordered.filter(it => barMeta[it.key] && it.num !== null);
-    if (barItems.length) {
-      body.append(node('div', 'stat-inspect-hint', '轻点任意属性或状态标签，查看沉浸作用与增减途径'));
-      const grid = node('div', 'char-bars-grid');
-      for (const it of barItems) {
-        const hasGuide = Boolean(STAT_GUIDE.char[it.key]);
-        const isInsp = inspectedCharStat === it.key;
-        const bCard = node(hasGuide ? 'button' : 'div', 'char-bar-card' + (hasGuide ? ' is-inspectable' : '') + (isInsp ? ' is-inspected' : ''));
-        if (hasGuide) {
-          bCard.type = 'button';
-          bCard.setAttribute('aria-expanded', String(isInsp));
-          bCard.onclick = () => toggleCharInspect(it.key);
+    if (hasRadar || barItems.length) {
+      const statsSec = node('div', 'char-stats-section');
+      const statsStage = node('div', 'char-stats-stage' + (hasRadar && barItems.length ? ' has-both' : ''));
+      statsStage.dataset.view = rosterStatView === 'radar' ? 'radar' : 'bars';
+      if (hasRadar && barItems.length) {
+        const sHead = node('div', 'char-stats-head');
+        sHead.append(node('span', 'char-stats-label', '五维数值'));
+        const vSw = node('div', 'seg-switch char-view-switch');
+        for (const [vk, vLbl] of [['bars', '条形'], ['radar', '雷达']]) {
+          const vb = node('button', '', vLbl);
+          vb.type = 'button';
+          vb.dataset.rosterView = vk;
+          vb.setAttribute('aria-pressed', String(statsStage.dataset.view === vk));
+          vb.onclick = () => {
+            haptic(6);
+            rosterStatView = vk;
+            statsStage.dataset.view = vk;
+            vSw.querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', String(x.dataset.rosterView === vk)));
+          };
+          vSw.append(vb);
         }
-        const top = node('div', 'char-bar-top');
-        const lblWrap = node('span', 'char-bar-label');
-        lblWrap.append(node('span', '', it.key));
-        if (hasGuide) lblWrap.append(node('span', 'stat-info-dot', 'ⓘ'));
-        top.append(lblWrap, node('b', '', it.raw));
-        const track = node('div', 'stat-track');
-        const fill = node('span', 'stat-bar');
-        fill.style.width = Math.max(0, Math.min(100, it.num)) + '%';
-        fill.style.background = barMeta[it.key];
-        track.append(fill);
-        bCard.append(top, track);
-        grid.append(bCard);
+        sHead.append(vSw);
+        statsSec.append(sHead);
       }
-      body.append(grid);
-      if (CHAR_BAR_GUIDE_KEYS.has(inspectedCharStat) && barItems.some(it => it.key === inspectedCharStat)) {
-        const gPanel = buildStatGuidePanel('char', inspectedCharStat, charGuideCtx, () => {
-          inspectedCharStat = '';
-          renderWorld(true);
-        });
-        if (gPanel) body.append(gPanel);
+      if (hasRadar) {
+        const radarWrap = node('div', 'radar-wrap');
+        radarWrap.append(buildRadarSvg(charPanel.stats, meta.accent));
+        statsStage.append(radarWrap);
       }
+      if (barItems.length) {
+        const grid = node('div', 'char-bars-grid');
+        for (const it of barItems) {
+          const hasGuide = Boolean(STAT_GUIDE.char[it.key]);
+          const iKey = 'char:' + it.key + ':' + name;
+          const isInsp = hubInspectorState?.key === iKey;
+          const bCard = node(hasGuide ? 'button' : 'div', 'char-bar-card' + (hasGuide ? ' is-inspectable' : '') + (isInsp ? ' is-inspected' : ''));
+          if (hasGuide) {
+            bCard.type = 'button';
+            bCard.dataset.inspectKey = iKey;
+            bCard.setAttribute('aria-expanded', String(isInsp));
+            bCard.onclick = () => toggleCharInspect(it.key);
+          }
+          const top = node('div', 'char-bar-top');
+          const lblWrap = node('span', 'char-bar-label');
+          lblWrap.append(node('span', '', it.key));
+          if (hasGuide) lblWrap.append(node('span', 'stat-info-dot', 'ⓘ'));
+          top.append(lblWrap, node('b', '', it.raw));
+          const isDep = it.key === '堕落';
+          const isShame = it.key === '羞耻';
+          const track = node('div', 'stat-track' + (isDep || isShame ? ' has-ticks' : ''));
+          const fill = node('span', 'stat-bar');
+          fill.style.width = Math.max(0, Math.min(100, it.num)) + '%';
+          fill.style.background = barMeta[it.key];
+          track.append(fill);
+          if (isDep) {
+            for (const p of [30, 60, 90]) {
+              const tk = node('i', 'stat-tick');
+              tk.style.left = p + '%';
+              track.append(tk);
+            }
+          } else if (isShame && charGuideCtx.shameCap < 100) {
+            const shade = node('i', 'stat-cap-shade');
+            shade.style.left = charGuideCtx.shameCap + '%';
+            shade.style.width = Math.max(0, 100 - charGuideCtx.shameCap) + '%';
+            track.append(shade);
+          }
+          bCard.append(top, track);
+          grid.append(bCard);
+        }
+        statsStage.append(grid);
+      }
+      statsSec.append(statsStage);
+      body.append(statsSec);
     }
 
     // Remaining Secondary Status Chips (高潮 / 内射 / 怀孕 / 被动 / etc.)
     const chipItems = charPanel.ordered.filter(it => !barMeta[it.key] && it.key !== '怀孕');
     const phys = w.physiology?.[name];
-    const renderedChipKeys = new Set();
     const mkStatusChip = (chipKey, label, valueText) => {
       const hasGuide = Boolean(STAT_GUIDE.char[chipKey]);
-      const isInsp = inspectedCharStat === chipKey;
-      renderedChipKeys.add(chipKey);
+      const iKey = 'char:' + chipKey + ':' + name;
+      const isInsp = hubInspectorState?.key === iKey;
       const chip = node(hasGuide ? 'button' : 'span', 'status-chip' + (hasGuide ? ' is-inspectable' : '') + (isInsp ? ' is-inspected' : ''));
       if (hasGuide) {
         chip.type = 'button';
+        chip.dataset.inspectKey = iKey;
         chip.setAttribute('aria-expanded', String(isInsp));
         chip.onclick = () => toggleCharInspect(chipKey);
       }
@@ -15845,7 +16438,7 @@
             : (phys.cycle_phase + '·' + phys.hormone_short_tag);
           chips.append(mkStatusChip('生理周期', '生理周期', cycVal));
         }
-        const known = {none: '无已知迹象', observed: '尚未确认', confirmed: '已确认'};
+        const known = { none: '无已知迹象', observed: '尚未确认', confirmed: '已确认' };
         chips.append(mkStatusChip('孕育状态', '孕育状态', known[phys.pregnancy_stage] || known.none));
         if (Number(phys.unrelieved_streak) > 0 && !phys.satiated) {
           chips.append(mkStatusChip('连续投入', '连续投入', phys.unrelieved_streak + ' 拍'));
@@ -15858,15 +16451,8 @@
         const wetLbl = wetVal >= 80 ? '泛滥湿透' : (wetVal >= 50 ? '明显泛水' : (wetVal >= 20 ? '微微濡湿' : '干爽平静'));
         chips.append(mkStatusChip('生理湿润', '生理湿润', wetLbl + ' (' + wetVal + ')'));
       }
+      if (phys) chips.append(physiologyDetails(name));
       body.append(chips);
-      if (phys) body.append(physiologyDetails(name));
-      if (renderedChipKeys.has(inspectedCharStat) && STAT_GUIDE.char[inspectedCharStat]) {
-        const gPanel = buildStatGuidePanel('char', inspectedCharStat, charGuideCtx, () => {
-          inspectedCharStat = '';
-          renderWorld(true);
-        });
-        if (gPanel) body.append(gPanel);
-      }
     }
 
     // Persistent BUFF Badges + Wardrobe Auras + Zone Imprint (cleaned player-facing prose)
@@ -15970,9 +16556,11 @@
 
       const pbCard = node('div', 'power-balance-card ' + ctrlTone);
       const pbHead = node('div', 'power-balance-head');
-      const pbTitleBtn = node('button', 'power-balance-guide-btn' + (inspectedCharStat === '权力天平' ? ' is-inspected' : ''));
+      const pbKey = 'char:权力天平:' + name;
+      const pbTitleBtn = node('button', 'power-balance-guide-btn' + (hubInspectorState?.key === pbKey ? ' is-inspected' : ''));
       pbTitleBtn.type = 'button';
-      pbTitleBtn.setAttribute('aria-expanded', String(inspectedCharStat === '权力天平'));
+      pbTitleBtn.dataset.inspectKey = pbKey;
+      pbTitleBtn.setAttribute('aria-expanded', String(hubInspectorState?.key === pbKey));
       pbTitleBtn.append(node('strong', '', '权力天平'), node('span', 'stat-info-dot', 'ⓘ'));
       pbTitleBtn.onclick = () => toggleCharInspect('权力天平');
 
@@ -15980,14 +16568,6 @@
       pbState.append(node('span', '', ctrlTier), node('b', 'power-balance-num', ctrlSigned));
       pbHead.append(pbTitleBtn, pbState);
       pbCard.append(pbHead);
-
-      if (inspectedCharStat === '权力天平') {
-        const gPanel = buildStatGuidePanel('char', '权力天平', charGuideCtx, () => {
-          inspectedCharStat = '';
-          renderWorld(true);
-        });
-        if (gPanel) pbCard.append(gPanel);
-      }
 
       const pbTrack = node('div', 'power-balance-track');
       pbTrack.setAttribute('role', 'meter');
@@ -16029,65 +16609,131 @@
       const sigLv = sigScore >= 80 ? 3 : sigScore >= 50 ? 2 : sigScore >= 20 ? 1 : 0;
       const devCount = zones.filter(z => (Number(hDev[z]) || 0) >= 20).length;
 
+      const bdWrap = node('div', 'fold-wrap');
       const bdCard = node('details', 'hub-fold body-dev-card');
       const bdFoldKey = name + ':bodydev';
       if (bdFoldKey in rosterFoldOpenState) bdCard.open = Boolean(rosterFoldOpenState[bdFoldKey]);
       bdCard.addEventListener('toggle', () => { rosterFoldOpenState[bdFoldKey] = bdCard.open; });
-      const bdHead = node('summary', 'hub-fold-summary');
+      const bdHead = node('summary', 'hub-fold-summary has-float-info');
       const unlockedCues = heroineUnlockedBodyCues(w, name);
       const bdTitle = node('div', 'hub-fold-title');
       bdTitle.append(
         node('strong', '', '身体开发 · 部位敏感度'),
-        node('span', 'muted', (sigZone ? ('招牌 ' + (zLabels[sigZone] || sigZone) + ' Lv.' + sigLv + ' · ') : '') + '已开敏 ' + devCount + ' / ' + zones.length + ' 部位' + (unlockedCues.length ? (' · 记忆锚点 ' + unlockedCues.length) : ''))
+        node('span', 'muted', (sigZone ? ('招牌 ' + (zLabels[sigZone] || sigZone) + ' Lv.' + sigLv + ' · ') : '') + '已开敏 ' + devCount + ' / ' + zones.length + (unlockedCues.length ? (' · 锚点 ' + unlockedCues.length) : ''))
       );
       const bdRight = node('span', 'fold-right');
       bdRight.append(
-        sigZone ? node('span', 'sig-zone-pill', '★ 招牌：' + (zLabels[sigZone] || sigZone)) : node('span', 'item-tag', '5 部位'),
+        sigZone ? node('span', 'sig-zone-pill', '★ ' + (zLabels[sigZone] || sigZone)) : node('span', 'item-tag', '5 部位'),
         node('span', 'fold-caret', '▾')
       );
       bdHead.append(bdTitle, bdRight);
       bdCard.append(bdHead);
 
+      const bdInfoBtn = node('button', 'fold-info-btn is-floating', 'ⓘ');
+      bdInfoBtn.type = 'button';
+      bdInfoBtn.dataset.inspectKey = 'char:身体开发:' + name;
+      bdInfoBtn.setAttribute('aria-expanded', String(hubInspectorState?.key === ('char:身体开发:' + name)));
+      bdInfoBtn.setAttribute('aria-label', '查看身体开发与记忆回响说明');
+      bdInfoBtn.onclick = () => toggleCharInspect('身体开发');
+
       const bdBody = node('div', 'hub-fold-body');
       const bdGrid = node('div', 'body-dev-grid');
+      const openZoneInspector = (zKey) => {
+        const key = 'char:zone:' + name + ':' + zKey;
+        const renderZoneBody = (bodyEl, wNow) => {
+          const hdNow = wNow?.intimate?.body_dev?.[name] || hDev;
+          const scNow = Math.max(0, Math.min(100, Number(hdNow[zKey]) || 0));
+          const lvNow = scNow >= 80 ? 3 : scNow >= 50 ? 2 : scNow >= 20 ? 1 : 0;
+          const isSigNow = zKey === sigZone;
+          const list = node('div', 'inspector-ledger-list');
+          const r1 = node('div', 'inspector-ledger-row');
+          r1.append(node('strong', '', '开发阶段'), node('span', '', `Lv.${lvNow} ${lvLabels[lvNow] || ''} · ${scNow} / 100`));
+          const r2 = node('div', 'inspector-ledger-row');
+          r2.append(node('strong', '', '下阶距离'), node('span', '', zoneDistance(scNow)));
+          list.append(r1, r2);
+          if (isSigNow) {
+            list.append(node('p', 'inspector-ledger-note', `★ ${name} 的招牌敏感带：亲密触碰此部位时欲望与敏化收益显著放大。`));
+          }
+          const learnNow = wNow?.relation_options?.[name]?.learning?.[zKey];
+          const histNow = learnNow?.history || [];
+          if (histNow.length) {
+            const hHead = node('div', 'inspector-ledger-row');
+            hHead.append(node('strong', '', '她曾说过的原话'), node('span', '', `${histNow.length} 条`));
+            list.append(hHead);
+            for (const row of histNow) {
+              list.append(node('p', 'inspector-ledger-note', `第 ${row.round} 次行动 · ${row.text}`));
+            }
+          }
+          if (learnNow?.withdrawn) {
+            list.append(node('p', 'inspector-ledger-note', '本人已撤回先前偏好，旧提议已停用。'));
+          }
+          bodyEl.append(list);
+          if (!learnNow?.withdrawn && learnNow?.snippet) {
+            const acts = node('div', 'wardrobe-item-actions');
+            const tryBtn = node('button', 'btn-jade', learnNow.label + ' · 加入草稿');
+            tryBtn.type = 'button';
+            tryBtn.onclick = () => {
+              const live = snapshot?.world?.relation_options?.[name];
+              if (selectedChar !== name || !live?.available || live.learning?.[zKey]?.snippet !== learnNow.snippet) return toast('现场已变，请重新查看');
+              closeHubInspector({ silent: true });
+              insertChipSnippet(learnNow.snippet, composerSheetOpen, true);
+            };
+            acts.append(tryBtn);
+            bodyEl.append(acts);
+          }
+        };
+        haptic(8);
+        openHubInspector({
+          key,
+          tab: 'roster',
+          charName: name,
+          title: `${name} · ${(zLabels[zKey] || zKey)}${zKey === sigZone ? ' ★' : ''}`,
+          subtitle: '部位敏感度与原话记录',
+          buildBody: bodyEl => renderZoneBody(bodyEl, snapshot?.world || w),
+          refresh: (wNow) => {
+            const b = $('hubInspectorBody');
+            if (!b) return;
+            b.replaceChildren();
+            renderZoneBody(b, wNow || w);
+          }
+        });
+      };
       for (const z of zones) {
         const sc = Math.max(0, Math.min(100, Number(hDev[z]) || 0));
         const lv = sc >= 80 ? 3 : sc >= 50 ? 2 : sc >= 20 ? 1 : 0;
         const isSig = z === sigZone;
-        const item = node('div', 'body-dev-item' + (isSig ? ' is-signature' : ''));
+        const learning = w.relation_options?.[name]?.learning?.[z];
+        const history = learning?.history || [];
+        const hasCue = Boolean(!learning?.withdrawn && learning?.snippet);
+        const zInspKey = 'char:zone:' + name + ':' + z;
+        const isInsp = hubInspectorState?.key === zInspKey;
+        const item = node('button', 'body-dev-item' + (isSig ? ' is-signature' : '') + (hasCue ? ' is-active' : '') + (isInsp ? ' is-inspected' : ''));
+        item.type = 'button';
+        item.dataset.inspectKey = zInspKey;
+        item.setAttribute('aria-expanded', String(isInsp));
+        item.onclick = () => openZoneInspector(z);
         const top = node('div', 'body-dev-top');
         top.append(
           node('span', 'body-dev-name', (zLabels[z] || z) + (isSig ? ' ★' : '')),
-          node('b', '', 'Lv.' + lv + ' · ' + sc)
+          node('b', '', 'Lv.' + lv)
         );
-        const track = node('div', 'stat-track');
+        const track = node('div', 'stat-track has-ticks');
         const fill = node('span', 'stat-bar');
         fill.style.width = sc + '%';
         fill.style.background = isSig
           ? 'linear-gradient(90deg, #b83b5e, #f2b483)'
           : 'linear-gradient(90deg, #7d4a69, #d48ba8)';
         track.append(fill);
-        item.append(top, track, node('div', 'body-dev-lv', lvLabels[lv] || ''));
-        const learning = w.relation_options?.[name]?.learning?.[z];
-        item.append(node('p','stat-inline-note', `熟练 ${sc} / 100 · ${zoneDistance(sc)}`));
-        const history = learning?.history || [];
-        if (history.length) {
-          const recall = node('details','zone-recall');
-          recall.append(node('summary','',`回看 ${history.length} 条原话 · 不计行动`));
-          for (const row of history) recall.append(node('p','stat-inline-note',`第 ${row.round} 次行动 · ${row.text}`));
-          item.append(recall);
-        } else item.append(node('p','stat-inline-note','暂无可回看的原话'));
-        if (learning?.withdrawn) item.append(node('p','stat-inline-note','本人已撤回，旧提议停用'));
-        else if (learning?.snippet) {
-          const tryBtn = node('button','body-cue-chip',learning.label + ' · 加入草稿');
-          tryBtn.type = 'button';
-          tryBtn.onclick = () => {
-            const live = snapshot?.world?.relation_options?.[name];
-            if (selectedChar !== name || !live?.available || live.learning?.[z]?.snippet !== learning.snippet) return toast('现场已变，请重新查看');
-            insertChipSnippet(learning.snippet, composerSheetOpen, true);
-          };
-          item.append(tryBtn);
-        } else item.append(node('p','stat-inline-note','当前暂无可用提议'));
+        for (const p of [20, 50, 80]) {
+          const tk = node('i', 'stat-tick');
+          tk.style.left = p + '%';
+          track.append(tk);
+        }
+        const foot = node('div', 'body-dev-foot');
+        foot.append(node('span', 'body-dev-lv', `${sc} · ${lvLabels[lv] || ''}`));
+        if (hasCue) foot.append(node('span', 'body-dev-dot is-gold', '✦ 提议'));
+        else if (history.length) foot.append(node('span', 'body-dev-dot', `原话 ${history.length}`));
+        item.append(top, track, foot);
         bdGrid.append(item);
       }
       bdBody.append(bdGrid);
@@ -16096,10 +16742,6 @@
         cueStrip.append(node('span', 'body-cue-label', '✦ 身体记忆锚点（实际互动时可触发）'));
         const cueList = node('div', 'body-cue-list');
         const castHere = Array.isArray(w.cast) ? w.cast.filter(n => n && n !== '徐志北' && n !== '徐承邺') : [];
-    const roomExplicitBag = Boolean(w?.intimate?.room_confirmed || (Array.isArray(w?.intimate?.present_actors) && w.intimate.present_actors.length));
-    const roomActorsBag = roomExplicitBag
-      ? castHere.filter(n => (w.intimate.present_actors || []).includes(n))
-      : castHere;
         const isHereNow = castHere.includes(name);
         for (const cue of unlockedCues) {
           const btn = node('button', 'body-cue-chip' + (cue.cooldown > 0 ? ' is-cooldown' : ''));
@@ -16114,7 +16756,7 @@
             }
             const live = snapshot?.world;
             if (isHereNow && selectedChar === name && live?.relation_options?.[name]?.can_suggest && cue.snippet &&
-                heroineUnlockedBodyCues(live,name).some(c => c.id === cue.id && !c.cooldown && c.snippet === cue.snippet)) {
+                heroineUnlockedBodyCues(live, name).some(c => c.id === cue.id && !c.cooldown && c.snippet === cue.snippet)) {
               insertChipSnippet(cue.snippet, composerSheetOpen, true);
               return;
             }
@@ -16125,14 +16767,9 @@
         cueStrip.append(cueList);
         bdBody.append(cueStrip);
       }
-      const bdRulesFold = node('details', 'stat-guide-more');
-      bdRulesFold.append(
-        node('summary', '', '开发阶梯与记忆回响说明'),
-        node('p', 'stat-inline-note', '五区敏感度只增不退（20 / 50 / 80 升阶），阶梯越高亲密推进越强；具体记忆锚点需对应经历与 50 熟练激活，实际互动时可触发回响。')
-      );
-      bdBody.append(bdRulesFold);
       bdCard.append(bdBody);
-      body.append(bdCard);
+      bdWrap.append(bdCard, bdInfoBtn);
+      body.append(bdWrap);
     }
 
     // 8-Slot Velvet Private Wardrobe Equipment Box (Heroines only · Collapsible)
@@ -16280,22 +16917,15 @@
           }
         };
         const cTop = node('div', 'wardrobe-slot-top');
-        cTop.append(
-          node('span', 'wardrobe-slot-name', (WARDROBE_SLOT_ICONS[sl] || '') + ' ' + (WARDROBE_SLOT_LABELS[sl] || sl))
-        );
+        cTop.append(node('span', 'wardrobe-slot-ico', WARDROBE_SLOT_ICONS[sl] || '✦'));
         if (eqItem && slState !== 'intact') {
           cTop.append(node('span', 'wardrobe-state-pill is-' + slState, WARDROBE_STATE_LABELS[slState] || slState));
         } else if (slotCount > 0 && !eqItem) {
           cTop.append(node('span', 'wardrobe-count-pill', String(slotCount)));
         }
-        cell.append(cTop);
+        cell.append(cTop, node('span', 'wardrobe-slot-name', WARDROBE_SLOT_LABELS[sl] || sl));
         if (eqItem) {
-          const bLv = Number(eqItem.wardrobe?.boldness || 2);
           cell.append(node('div', 'wardrobe-slot-item', isPrimary ? eqItem.name : ('↳ ' + eqItem.name)));
-          cell.append(node('div', 'wardrobe-slot-meta', (WARDROBE_BOLDNESS_LABELS[bLv] || '贴身') + (isPrimary ? '' : ' · 连体覆盖')));
-        } else {
-          cell.append(node('div', 'wardrobe-slot-empty', '默认常服'));
-          cell.append(node('div', 'wardrobe-slot-meta', slotCount ? (slotCount + ' 件可换') : '尚无藏衣'));
         }
         grid8.append(cell);
       }
@@ -16491,32 +17121,110 @@
       pCard.append(pHead);
 
       const pBody = node('div', 'hub-fold-body');
-      pBody.append(node('p', 'passive-effect', curTier.effect));
-      if (curLv >= 2 && w.relation_options?.[name]?.hint) pBody.append(node('p', 'muted', w.relation_options[name].hint));
-
-      if (nextTier) {
-        const nextBox = node('div', 'passive-next-box');
-        const nMeta = node('div', 'passive-next-meta');
-        nMeta.append(
-          node('span', '', '下一阶：' + nextTier.tag + ' ' + nextTier.name),
-          node('b', '', '消耗 ' + nextTier.cost + ' 经验')
+      const railTiers = w.passive_tiers.slice(1);
+      const rail = node('div', 'passive-rail');
+      const openPassiveNodeInspector = (tierLv) => {
+        const key = 'char:passive:' + name + ':' + tierLv;
+        const renderPBody = (bodyEl, wNow, panelsNow) => {
+          const tiersNow = wNow?.passive_tiers || w.passive_tiers;
+          const cpNow = panelsNow?.[name] || charPanel;
+          const mNow = /Lv\.(\d+)/.exec(cpNow?.stats?.['被动']?.raw || 'Lv.0');
+          const curNow = mNow ? Number(mNow[1]) : 0;
+          const expNow = panelsNow?.['系统宿主']?.stats?.['经验值']?.num ?? hostExp;
+          const tObj = tiersNow[tierLv];
+          if (!tObj) return;
+          const isUnlocked = tierLv <= curNow;
+          const isNext = tierLv === curNow + 1;
+          const list = node('div', 'inspector-ledger-list');
+          const r1 = node('div', 'inspector-ledger-row');
+          r1.append(
+            node('strong', '', '阶位状态'),
+            node('span', '', isUnlocked ? '✓ 已解锁生效' : (isNext ? `下一待解锁 · 需 ${tObj.cost} EXP（当前 ${expNow}）` : `需先解锁 Lv.${tierLv - 1} · ${tObj.cost} EXP`))
+          );
+          list.append(r1);
+          if (tObj.effect) list.append(node('p', 'inspector-ledger-note', tObj.effect));
+          if (isUnlocked && tierLv >= 2 && wNow?.relation_options?.[name]?.hint) {
+            list.append(node('p', 'inspector-ledger-note', wNow.relation_options[name].hint));
+          }
+          bodyEl.append(list);
+          if (isNext) {
+            const acts = node('div', 'wardrobe-item-actions');
+            const enoughNow = expNow >= tObj.cost;
+            const b = node('button', 'btn-jade', shopBusy ? '解锁中…' : (`解锁 ${tObj.tag} · ${tObj.cost} EXP`));
+            b.type = 'button';
+            b.disabled = !enoughNow || !canTransactDeterministic();
+            b.onclick = () => void upgradePassiveSkill(name);
+            acts.append(b);
+            if (!enoughNow) acts.append(node('span', 'shop-reason-hint', '还差 ' + (tObj.cost - expNow) + ' 经验'));
+            bodyEl.append(acts);
+          }
+        };
+        const t0 = w.passive_tiers[tierLv];
+        if (!t0) return;
+        haptic(8);
+        openHubInspector({
+          key,
+          tab: 'roster',
+          charName: name,
+          title: `${name} · ${t0.tag} ${t0.name}`,
+          subtitle: '定向被动阶位详情（免耗体力）',
+          buildBody: bodyEl => renderPBody(bodyEl, snapshot?.world || w, snapshot?.world ? parsePanels(snapshot.world.panels) : panels),
+          refresh: (wNow, pNow) => {
+            const b = $('hubInspectorBody');
+            if (!b) return;
+            b.replaceChildren();
+            renderPBody(b, wNow || w, pNow || panels);
+          }
+        });
+      };
+      railTiers.forEach((tier, idx) => {
+        const lvNum = idx + 1;
+        const isUnlocked = lvNum <= curLv;
+        const isNext = lvNum === curLv + 1;
+        const nKey = 'char:passive:' + name + ':' + lvNum;
+        const nBtn = node(
+          'button',
+          'passive-node'
+            + (isUnlocked ? ' is-unlocked' : (isNext ? (' is-next' + (canUnlockNow ? ' is-ready' : '')) : ' is-locked'))
+            + (hubInspectorState?.key === nKey ? ' is-inspected' : '')
         );
-        nextBox.append(nMeta, node('p', 'passive-effect', nextTier.effect));
-        const pActs = node('div', 'passive-actions');
-        const enoughExp = hostExp >= nextTier.cost;
-        const upBtn = node('button', 'btn-jade', shopBusy ? '解锁中…' : ('解锁 ' + nextTier.tag + ' · ' + nextTier.cost + ' EXP · 0体力'));
+        nBtn.type = 'button';
+        nBtn.dataset.inspectKey = nKey;
+        nBtn.setAttribute('aria-expanded', String(hubInspectorState?.key === nKey));
+        nBtn.onclick = () => openPassiveNodeInspector(lvNum);
+        nBtn.append(
+          node('span', 'passive-node-lv', isUnlocked ? ('✓ ' + tier.tag) : tier.tag),
+          node('strong', 'passive-node-name', tier.name),
+          node('span', 'passive-node-cost', isUnlocked ? '生效' : (tier.cost + ' EXP'))
+        );
+        rail.append(nBtn);
+      });
+      pBody.append(rail);
+
+      const focusTier = nextTier || curTier;
+      if (focusTier?.effect) {
+        pBody.append(node('p', 'passive-brief', (nextTier ? ('下阶预览：') : ('当前效果：')) + focusTier.effect));
+      }
+      if (nextTier) {
+        const foot = node('div', 'passive-foot-bar');
+        const progWrap = node('div', 'passive-exp-meter');
+        const pctExp = Math.max(0, Math.min(100, Math.round((hostExp / Math.max(1, nextTier.cost)) * 100)));
+        const mTop = node('div', 'passive-exp-top');
+        mTop.append(node('span', '', nextTier.tag + ' ' + nextTier.name), node('b', '', `${hostExp} / ${nextTier.cost} EXP`));
+        const track = node('div', 'stat-track');
+        const bar = node('span', 'stat-bar');
+        bar.style.width = pctExp + '%';
+        bar.style.background = canUnlockNow ? 'linear-gradient(90deg, var(--jade), var(--gold-bright))' : 'var(--gold)';
+        track.append(bar);
+        progWrap.append(mTop, track);
+        const upBtn = node('button', 'btn-jade is-tiny', shopBusy ? '解锁中…' : ('解锁 ' + nextTier.tag));
         upBtn.type = 'button';
-        upBtn.disabled = !enoughExp || !canTransactDeterministic();
+        upBtn.disabled = !canUnlockNow || !canTransactDeterministic();
         upBtn.onclick = () => void upgradePassiveSkill(name);
-        pActs.append(upBtn);
-        const blockReason = !enoughExp ? ('经验值尚差 ' + (nextTier.cost - hostExp)) : transactBlockReason();
-        if (blockReason && upBtn.disabled) {
-          pActs.append(node('span', 'shop-reason-hint', blockReason));
-        }
-        nextBox.append(pActs);
-        pBody.append(nextBox);
+        foot.append(progWrap, upBtn);
+        pBody.append(foot);
       } else {
-        pBody.append(node('span', 'item-tag is-effect', '已达最高阶深渊支配'));
+        pBody.append(node('span', 'item-tag is-effect', '✓ 已达最高阶深渊支配'));
       }
       pCard.append(pBody);
       body.append(pCard);
@@ -16531,9 +17239,11 @@
       const isApt = vPosRaw === '市中心顶层公寓';
       const isPresentDom = isHome || isApt;
       const vPosLabel = isHome ? '徐家主宅 · 正在主宅' : (isApt ? '市中心顶层公寓 · 正在公寓' : vPosRaw);
-      const vTitleBtn = node('button', 'vigilance-guide-btn' + (inspectedCharStat === '警惕' ? ' is-inspected' : ''));
+      const vKey = 'char:警惕:' + name;
+      const vTitleBtn = node('button', 'vigilance-guide-btn' + (hubInspectorState?.key === vKey ? ' is-inspected' : ''));
       vTitleBtn.type = 'button';
-      vTitleBtn.setAttribute('aria-expanded', String(inspectedCharStat === '警惕'));
+      vTitleBtn.dataset.inspectKey = vKey;
+      vTitleBtn.setAttribute('aria-expanded', String(hubInspectorState?.key === vKey));
       vTitleBtn.append(node('strong', '', '徐承邺监视态势'), node('span', 'stat-info-dot', 'ⓘ'));
       vTitleBtn.onclick = () => toggleCharInspect('警惕');
       vHead.append(
@@ -16541,13 +17251,6 @@
         node('span', 'vigilance-pos-pill' + (isPresentDom ? ' is-home' : ''), vPosLabel)
       );
       vCard.append(vHead);
-      if (inspectedCharStat === '警惕') {
-        const gPanel = buildStatGuidePanel('char', '警惕', charGuideCtx, () => {
-          inspectedCharStat = '';
-          renderWorld(true);
-        });
-        if (gPanel) vCard.append(gPanel);
-      }
       const discLabels = { 0: '无察', 1: '怀疑', 2: '线索', 3: '目击锁定', 4: '实锤' };
       const fallbackRole = {
         '苏婉青': '妻子 · 极敏',
@@ -16589,7 +17292,7 @@
         }
         vList.append(vRow);
       }
-      vCard.append(vList, node('span', 'muted', '轻点标题查看分渠道、分人物敏感度与五阶回返机制；外地密室无外传渠道绝不凭空涨警惕。'));
+      vCard.append(vList);
       body.append(vCard);
     }
 
@@ -16633,8 +17336,8 @@
       : !canDecide() ? '请先读完本段剧情后再启程'
       : resting() ? '当前需先完成休整'
       : !afford(travelCost) ? ('当前体力不足 ' + travelCost)
-      : (travelCost > 0 ? ('将作为自定义行动提交 · 暂扣 ' + travelCost + ' 体力') : '亲密护航中 · 将作为自定义行动提交');
-    info.append(node('strong', '', selectedMapPlace), node('span', '', reasonText));
+      : (travelCost > 0 ? ('自定义行动 · 暂扣 ' + travelCost + ' 体力') : '亲密护航中 · 自定义行动');
+    info.append(node('strong', '', placeShortLabel(selectedMapPlace)), node('span', '', reasonText));
     const goBtn = node('button', 'cta-gold', isHere ? '当前位置' : '前往此地');
     goBtn.type = 'button';
     goBtn.disabled = !travelAllowed;
@@ -16664,7 +17367,7 @@
         const loc = ar.destination || ar.location || '';
         const eta = ar.eta_time || ar.time || (typeof ar.in_minutes === 'number' ? ('约 ' + ar.in_minutes + ' 分钟后') : '稍后');
         const reason = ar.reason || ar.note || '';
-        arrCard.append(node('p', 'muted', `${who} · ${eta}${loc ? (' → ' + loc) : ''}${reason ? ('（' + reason + '）') : ''}`));
+        arrCard.append(node('p', 'muted', `${who} · ${eta}${loc ? (' → ' + placeShortLabel(loc)) : ''}${reason ? ('（' + reason + '）') : ''}`));
       }
       pane.append(arrCard);
     }
@@ -16740,6 +17443,7 @@
           const loc = isFogSlot ? '' : (sl.location || '');
           const isCurLoc = Boolean(loc) && loc === currentLoc;
           const isPicked = Boolean(loc) && loc === selectedMapPlace;
+          const fogTip = h.unlock_hint || radar.fog_hint || '行程迷雾中（好感≥65、被动Lv.1、局势斡旋或暗镜部署后可见规律）';
           const cell = node(
             'button',
             'radar-slot'
@@ -16750,11 +17454,16 @@
             isFogSlot ? '？' : (loc ? placeShortLabel(loc) : '—')
           );
           cell.type = 'button';
-          cell.disabled = !loc;
+          cell.disabled = !loc && !isFogSlot;
           cell.title = isFogSlot
-            ? (h.unlock_hint || radar.fog_hint || '行程迷雾中（好感≥65、被动Lv.1、局势斡旋或暗镜部署后可见规律）')
-            : (loc ? `${h.name} · ${radar.slot_labels?.[idx] || ''} · ${loc}` : '行程未明');
+            ? fogTip
+            : (loc ? `${h.name} · ${radar.slot_labels?.[idx] || ''} · ${placeShortLabel(loc)}` : '行程未明');
           cell.onclick = () => {
+            if (isFogSlot) {
+              haptic(6);
+              toast(`${h.name} · ${fogTip}`);
+              return;
+            }
             if (!loc) return;
             haptic(8);
             uiCue('tap');
@@ -16775,7 +17484,7 @@
       const card = node('button', 'location-card' + (loc === currentLoc ? ' is-here' : '') + (loc === selectedMapPlace ? ' is-selected' : ''));
       card.type = 'button';
       const main = node('div', 'location-card-main');
-      const title = node('strong', '', loc);
+      const title = node('strong', '', placeShortLabel(loc));
       if (loc === currentLoc) title.append(node('span', 'quest-badge', '当前所在'));
       if (devCountByLoc[loc]) {
         title.append(node('span', 'map-device-badge', '📷 ' + devCountByLoc[loc] + ' 台装置'));
@@ -18027,7 +18736,7 @@
       shopCta.type = 'button';
       const ctaLeft = node('span', 'bag-shop-cta-left');
       ctaLeft.append(icon('shop', 'chip-svg'), node('span', '', '前往系统商城兑换 / 定制进货 →'));
-      shopCta.append(ctaLeft, node('small', '', '现有 ' + hostPoints + ' 积分 · 0 体力'));
+      shopCta.append(ctaLeft, node('small', '', '现有 ' + hostPoints + ' 积分 · 兑换免耗体力'));
       shopCta.onclick = () => openHub('shop');
       pane.append(shopCta);
     } else if (subKey === 'keepsakes') {
@@ -18133,12 +18842,17 @@
     const balCard = node('section', 'shop-balance-card');
     const balMain = node('div', 'shop-balance-main');
     const balLabel = node('div', 'shop-balance-label');
-    balLabel.append(icon('coin', 'chip-svg'), node('span', '', '当前可用系统积分'));
-    balMain.append(
-      balLabel,
-      node('div', 'shop-balance-num', String(points)),
-      node('div', 'shop-balance-sub', '商业嗅觉 ' + hostBiz + ' · 最高堕落 ' + maxDep + ' · 魅力 ' + hostCharm + discLabel + bizDiscLabel + ' · 免耗体力 · 即时入囊')
-    );
+    balLabel.append(icon('coin', 'chip-svg'), node('span', '', '系统积分'));
+    const balBadges = node('div', 'shop-balance-badges');
+    const mkBalChip = (lbl, val, cls = '') => {
+      const ch = node('span', 'shop-bal-chip' + (cls ? (' ' + cls) : ''));
+      ch.append(node('span', '', lbl), node('b', '', String(val)));
+      return ch;
+    };
+    balBadges.append(mkBalChip('商嗅', hostBiz), mkBalChip('最高堕落', maxDep), mkBalChip('魅力', hostCharm));
+    if (charmDisc < 1) balBadges.append(mkBalChip('魅力', (discPct % 10 === 0 ? (discPct / 10) : (discPct / 10).toFixed(1)) + '折', 'is-gold'));
+    if (bizConcDisc < 1) balBadges.append(mkBalChip('买手', (bizPct % 10 === 0 ? (bizPct / 10) : (bizPct / 10).toFixed(1)) + '折', 'is-gold'));
+    balMain.append(balLabel, node('div', 'shop-balance-num', String(points)), balBadges);
     const balActs = node('div', 'shop-context-btns shop-balance-acts');
     const shopUndoInfo = shopCatalog?.shop_undo;
     if (shopUndoInfo?.available) {
@@ -18260,6 +18974,7 @@
       sb.append(node('span', '', sLbl));
       sb.onclick = () => {
         haptic(6);
+        if (activeShopSection !== sk) closeHubInspector({ silent: true });
         activeShopSection = sk;
         if (sk === 'forge') shopForgeState.open = true;
         renderWorld(true);
@@ -18270,22 +18985,46 @@
 
     // 2. Zero-Turn Scene-Aware Custom Shop Forge (Shown in 'forge' section)
     if (shopSecKey === 'forge') {
+    const iqWrap = node('div', 'fold-wrap');
     const iqCard = node('details', 'hub-fold shop-inquiry-card');
     iqCard.open = shopForgeState.open !== false;
     iqCard.ontoggle = () => { if (iqCard.isConnected) shopForgeState.open = iqCard.open; };
-    const iqHead = node('summary', 'hub-fold-summary');
+    const iqHead = node('summary', 'hub-fold-summary has-float-info');
     const dynCount = shopCatalog?.dynamic_count ?? (shopCatalog?.items || []).filter(it => it.source === 'ai_restock').length;
     const dynLimit = shopCatalog?.dynamic_limit ?? 30;
     const unlockedGradeLabel = shopCatalog?.unlocked_grade_label || 'T1 · 初阶微奇';
     const iqTitleWrap = node('div', 'hub-fold-title');
     iqTitleWrap.append(
-      node('strong', '', '✦ 深渊定制工坊 · 零回合炼制'),
-      node('span', 'muted', '已解锁 ' + unlockedGradeLabel + ' · 试拟不扣游戏积分、回合或体力')
+      node('strong', '', '✦ 深渊定制工坊'),
+      node('span', 'muted', '已解锁 ' + unlockedGradeLabel + ' · 试拟 0 积分')
     );
     const iqRight = node('span', 'fold-right');
     iqRight.append(node('span', 'item-tag is-effect', '定制 ' + dynCount + '/' + dynLimit), node('span', 'fold-caret', '▾'));
     iqHead.append(iqTitleWrap, iqRight);
     iqCard.append(iqHead);
+
+    const iqInfoBtn = node('button', 'fold-info-btn is-floating', 'ⓘ');
+    iqInfoBtn.type = 'button';
+    iqInfoBtn.dataset.inspectKey = 'shop:forge:guide';
+    iqInfoBtn.setAttribute('aria-expanded', String(hubInspectorState?.key === 'shop:forge:guide'));
+    iqInfoBtn.setAttribute('aria-label', '查看定制工坊说明');
+    iqInfoBtn.onclick = () => {
+      haptic(8);
+      openHubInspector({
+        key: 'shop:forge:guide',
+        tab: 'shop',
+        title: '深渊定制工坊 · 零回合炼制',
+        subtitle: `当前品级 ${unlockedGradeLabel} · 动态货架 ${dynCount}/${dynLimit}`,
+        buildBody: bodyEl => {
+          const list = node('div', 'inspector-ledger-list');
+          list.append(
+            node('p', 'inspector-ledger-note', '试拟方案不消耗游戏积分、回合或体力。描述想定制的奇物或礼赠，满意后再选择直接入囊、仅上架货架或针对单款微调。'),
+            node('p', 'inspector-ledger-note', '动态货架上限 30 件；已购入行囊或衣橱的物品永久保留，不受货架轮换影响。')
+          );
+          bodyEl.append(list);
+        }
+      });
+    };
 
     const iqBody = node('div', 'hub-fold-body shop-forge-body');
     const isWardrobeForge = shopForgeState.itemKind === 'wardrobe';
@@ -18443,9 +19182,6 @@
     forgeBtn.onclick = () => void previewCustomShopDraft();
     actRow.append(forgeBtn);
 
-    iqBody.append(
-      node('p', 'shop-inquiry-sub', '不消耗回合与体力。描述想定制的奇物或礼赠，满意后再收入行囊或摆上货架。'),
-    );
     const gradeGuide = shopCatalog?.grade_guide;
     if (gradeGuide && Array.isArray(gradeGuide.tiers) && gradeGuide.tiers.length) {
       const ggBox = node('details', 'shop-grade-guide');
@@ -18658,7 +19394,8 @@
     }
 
     iqCard.append(iqBody);
-    pane.append(iqCard);
+    iqWrap.append(iqCard, iqInfoBtn);
+    pane.append(iqWrap);
     }
 
     // 2.5 Black-Card Private Concierge Services & 2.6 Abyss Tempering (Shown in 'services' section)
@@ -18802,7 +19539,7 @@
 
       // Row A: focus_wager
       const costFocus = Number(temperCosts.focus_wager || 35);
-      const rowA = node('div', 'shop-sink-row');
+      const rowA = node('div', 'shop-sink-row' + (focusOn ? ' is-active' : ''));
       const headA = node('div', 'shop-sink-head');
       headA.append(node('strong', '', '心智锚点 · 免费天平筹码'), node('span', 'shop-price-pill', costFocus + ' 经验'));
       rowA.append(headA, node('p', 'shop-sink-meta', '淬炼下一次天平博弈的免费专属筹码「心智锚点」（+12% 胜算，仅落锤时消耗，取消自动退还）。'));
@@ -18874,7 +19611,7 @@
       const specSpent = Boolean(w.growth?.locked);
       const canBenefitRefresh = ownedSpecsCnt >= 2 || Boolean(w.growth?.free) || activeSpecUsed;
       const specRefreshedToday = Number(temperState.spec_refreshed_day || 0) >= curDayShop;
-      const rowC = node('div', 'shop-sink-row');
+      const rowC = node('div', 'shop-sink-row' + (specRefreshedToday ? ' is-cooldown' : ''));
       const headC = node('div', 'shop-sink-head');
       headC.append(node('strong', '', '重燃同场横向专精'), node('span', 'shop-price-pill', costSpec + ' 经验'));
       rowC.append(headC, node('p', 'shop-sink-meta', '重置当前场次已触发或锁定的横向专精（临界维持 / 反差拿捏 / 攻守易形），每日限 1 次。'));
@@ -19039,6 +19776,59 @@
         emptyFilter.append(resetF);
         pane.append(emptyFilter);
       }
+      const openShopItemInspector = (item, ctxMeta) => {
+        const key = 'shop:item:' + item.id;
+        haptic(8);
+        openHubInspector({
+          key,
+          tab: 'shop',
+          title: item.name + (ctxMeta.packQty > 1 ? (' ×' + ctxMeta.packQty) : ''),
+          subtitle: (item.grade_label || item.grade || '奇物') + ' · ' + ctxMeta.effPrice + ' 积分' + (ctxMeta.hasDisc ? ('（原价 ' + ctxMeta.basePrice + '）') : ''),
+          buildBody: bodyEl => {
+            const list = node('div', 'inspector-ledger-list');
+            if (item.desc) list.append(node('p', 'inspector-ledger-note', item.desc));
+            if (item.wardrobe && String(item.system_effect || '').startsWith('aura:')) {
+              list.append(node('p', 'inspector-ledger-note', '穿戴时生效，脱下后暂停。购买后放入随身行囊，赠予后自动收入对应女主衣橱。'));
+            } else if (item.giftable && !item.wardrobe && !item.tactical_tip && item.usage_mode === 'gift') {
+              list.append(node('p', 'inspector-ledger-note', /画册|图册/.test(item.name) ? '可以翻开画册，请她挑一页一起看。' : '可以先拿给她看看，听听她想怎么用。'));
+            }
+            if (item.tactical_tip) {
+              list.append(node('p', 'inspector-ledger-note', '💡 破局用法：' + item.tactical_tip));
+            }
+            if (ctxMeta.reason) {
+              const rRow = node('div', 'inspector-ledger-row');
+              rRow.append(node('strong', '', '兑换状态'), node('span', '', ctxMeta.reason));
+              list.append(rRow);
+            }
+            bodyEl.append(list);
+            const acts = node('div', 'wardrobe-item-actions');
+            const bBuy = node('button', 'btn-gold', ctxMeta.buyLabel);
+            bBuy.type = 'button';
+            bBuy.disabled = !ctxMeta.canBuy;
+            bBuy.onclick = () => { closeHubInspector({ silent: true }); void redeemShopItem(item); };
+            acts.append(bBuy);
+            if (ctxMeta.inBagNow) {
+              const bBag = node('button', 'btn-outline', '去行囊');
+              bBag.type = 'button';
+              bBag.onclick = () => openHub('bag');
+              acts.append(bBag);
+            } else if (ctxMeta.inClosetOwner) {
+              const bWd = node('button', 'btn-outline', '回' + ctxMeta.inClosetOwner + '衣柜');
+              bWd.type = 'button';
+              bWd.onclick = () => openHub('roster', ctxMeta.inClosetOwner);
+              acts.append(bWd);
+            }
+            if (item.source === 'ai_restock') {
+              const bDel = node('button', 'btn-outline', '下架');
+              bDel.type = 'button';
+              bDel.disabled = !canTransactDeterministic();
+              bDel.onclick = () => { closeHubInspector({ silent: true }); void deleteDynamicShopItem(item); };
+              acts.append(bDel);
+            }
+            bodyEl.append(acts);
+          }
+        });
+      };
       for (const { key: catKey, label: catTitle, items: catItems } of visibleCats) {
         const group = node('section', 'shop-tier-group');
         const tHead = node('div', 'shop-tier-head');
@@ -19047,6 +19837,7 @@
           node('span', '', catItems.length + ' 件')
         );
         group.append(tHead);
+        const itemsGrid = node('div', 'shop-tier-items');
 
         for (const item of catItems) {
           const bought = redeemedMap[item.id] ?? item.redeemed_count ?? 0;
@@ -19064,16 +19855,47 @@
           const enough = points >= effPrice;
           const canBuy = !anySoldOut && unlocked && enough && canTransactDeterministic();
           const packQty = Number(item.pack_qty || 1);
+          const inBagNow = (w.items || []).some(bi => bi && (bi.catalog_id ? bi.catalog_id === item.id : bi.name === item.name));
+          const inClosetOwner = PEOPLE.find(hn => (w.intimate?.wardrobe?.[hn]?.owned || []).some(wi => wi && (wi.catalog_id ? wi.catalog_id === item.id : wi.name === item.name)));
+          const buyLabel = soldOut ? '已售罄'
+            : soldOutToday ? '今日售罄'
+            : !unlocked ? '未解锁'
+            : shopBusy ? '兑换中…'
+            : ('兑换 · ' + effPrice + ' 分');
+          let reason = '';
+          if (soldOut) reason = '已达本档限购上限';
+          else if (soldOutToday) reason = '今日限购已满，次日补货';
+          else if (!unlocked) reason = item.unlock_reason || item.unlock_hint || '尚未满足解锁门槛';
+          else if (!enough) reason = '差 ' + (effPrice - points) + ' 分';
+          else if (blockReason) reason = blockReason;
+          const ctxMeta = { packQty, effPrice, basePrice, hasDisc, canBuy, buyLabel, reason, inBagNow, inClosetOwner };
 
           const isAbyssItem = shelfOf(item) === 'abyss';
-          const card = node('article', 'shop-item-card' + (isAbyssItem ? ' is-abyss-relic' : ' is-concierge-item') + (anySoldOut ? ' is-soldout' : '') + (!unlocked ? ' is-locked' : ''));
+          const iKey = 'shop:item:' + item.id;
+          const isInsp = hubInspectorState?.key === iKey;
+          const card = node(
+            'article',
+            'shop-item-card'
+              + (isAbyssItem ? ' is-abyss-relic' : ' is-concierge-item')
+              + (anySoldOut ? ' is-soldout' : '')
+              + (!unlocked ? ' is-locked' : '')
+              + (isInsp ? ' is-inspected' : '')
+          );
           const top = node('div', 'shop-item-top');
-          const nameWrap = node('span', 'shop-item-name', item.name + (packQty > 1 ? (' ×' + packQty) : ''));
+          const nameBtn = node('button', 'shop-item-title-btn');
+          nameBtn.type = 'button';
+          nameBtn.dataset.inspectKey = iKey;
+          nameBtn.setAttribute('aria-expanded', String(isInsp));
+          nameBtn.append(
+            node('span', 'shop-item-name', item.name + (packQty > 1 ? (' ×' + packQty) : '')),
+            node('span', 'stat-info-dot', 'ⓘ')
+          );
+          nameBtn.onclick = () => openShopItemInspector(item, ctxMeta);
           const pricePill = node('span', 'shop-price-pill' + (hasDisc ? ' is-discounted' : ''));
           pricePill.append(icon('coin', 'chip-svg'));
           if (hasDisc) pricePill.append(node('s', 'shop-price-base', String(basePrice)));
-          pricePill.append(node('span', '', effPrice + ' 积分'));
-          top.append(nameWrap, pricePill);
+          pricePill.append(node('span', '', String(effPrice)));
+          top.append(nameBtn, pricePill);
           card.append(top);
 
           const tags = node('div', 'item-tags');
@@ -19094,20 +19916,18 @@
           } else if (USAGE_MODE_LABELS[item.usage_mode]) {
             tagNodes.push(node('span', 'item-tag' + (item.usage_mode === 'deployable_device' ? ' is-device' : ''), USAGE_MODE_LABELS[item.usage_mode]));
           }
-          const inBagNow = (w.items || []).some(bi => bi && (bi.catalog_id ? bi.catalog_id === item.id : bi.name === item.name));
-          const inClosetOwner = PEOPLE.find(hn => (w.intimate?.wardrobe?.[hn]?.owned || []).some(wi => wi && (wi.catalog_id ? wi.catalog_id === item.id : wi.name === item.name)));
           if (anySoldOut) {
-            tagNodes.push(node('span', 'item-tag is-soldout', soldOut ? ('已售罄 ' + bought + '/' + cap) : '今日售罄'));
+            tagNodes.push(node('span', 'item-tag is-soldout', soldOut ? ('售罄 ' + bought + '/' + cap) : '今日售罄'));
           } else if (inClosetOwner) {
             tagNodes.push(node('span', 'item-tag is-effect', inClosetOwner + '已收下'));
           } else if (inBagNow) {
             tagNodes.push(node('span', 'item-tag is-effect', '已在行囊'));
           } else if (Array.isArray(item.preferred_by) && item.preferred_by.length) {
-            tagNodes.push(node('span', 'item-tag is-effect', '💝 ' + item.preferred_by.join(' / ')));
+            tagNodes.push(node('span', 'item-tag is-effect', '💝 ' + item.preferred_by.join('/')));
           } else if (dCap !== null && dCap !== undefined) {
-            tagNodes.push(node('span', 'item-tag is-effect', '今日余 ' + dRem + '/' + dCap));
+            tagNodes.push(node('span', 'item-tag is-effect', '余 ' + dRem + '/' + dCap));
           } else if (cap !== null && cap !== undefined) {
-            tagNodes.push(node('span', 'item-tag', '限兑 ' + bought + '/' + cap));
+            tagNodes.push(node('span', 'item-tag', '限 ' + bought + '/' + cap));
           }
           for (const tn of tagNodes.slice(0, 3)) tags.append(tn);
           if (!unlocked && item.unlock_hint) {
@@ -19115,56 +19935,38 @@
           }
           card.append(tags);
 
-          if (item.desc) card.append(node('p', 'item-desc', item.desc));
-          if (item.wardrobe && String(item.system_effect || '').startsWith('aura:')) {
-            card.append(node('p', 'muted', '穿戴时生效，脱下后暂停。购买只放入行囊。'));
-          } else if (item.giftable && !item.wardrobe && !item.tactical_tip && item.usage_mode === 'gift') {
-            card.append(node('p', 'muted', /画册|图册/.test(item.name) ? '可以翻开画册，请她挑一页一起看。' : '可以先拿给她看看，听听她想怎么用。'));
-          }
-          if (item.tactical_tip) card.append(node('p', 'shop-forge-tip', '💡 破局用法：' + item.tactical_tip));
-
           const footer = node('div', 'shop-item-footer');
-          const buyLabel = soldOut ? '已售罄'
-            : soldOutToday ? '今日售罄'
-            : !unlocked ? '未解锁'
-            : shopBusy ? '兑换中…'
-            : ('兑换 · ' + effPrice + ' 积分');
-          const buyBtn = node('button', 'btn-gold', buyLabel);
+          const buyBtn = node('button', 'btn-gold is-tiny', buyLabel);
           buyBtn.type = 'button';
           buyBtn.disabled = !canBuy;
           buyBtn.onclick = () => void redeemShopItem(item);
-          footer.append(buyBtn);
+          const detBtn = node('button', 'btn-outline is-tiny', '详情');
+          detBtn.type = 'button';
+          detBtn.onclick = () => openShopItemInspector(item, ctxMeta);
+          footer.append(buyBtn, detBtn);
           if (inBagNow) {
-            const toBagBtn = node('button', 'btn-outline is-tiny', '去行囊');
+            const toBagBtn = node('button', 'btn-outline is-tiny', '行囊');
             toBagBtn.type = 'button';
             toBagBtn.onclick = () => openHub('bag');
             footer.append(toBagBtn);
           } else if (inClosetOwner) {
-            const toWdBtn = node('button', 'btn-outline is-tiny', '回' + inClosetOwner + '衣柜');
+            const toWdBtn = node('button', 'btn-outline is-tiny', inClosetOwner + '衣柜');
             toWdBtn.type = 'button';
             toWdBtn.onclick = () => openHub('roster', inClosetOwner);
             footer.append(toWdBtn);
-          }
-
-          if (item.source === 'ai_restock') {
+          } else if (item.source === 'ai_restock') {
             const delBtn = node('button', 'btn-outline is-tiny', '下架');
             delBtn.type = 'button';
             delBtn.disabled = !canTransactDeterministic();
             delBtn.onclick = () => void deleteDynamicShopItem(item);
             footer.append(delBtn);
           }
-
-          let reason = '';
-          if (soldOut) reason = '已达本档限购上限';
-          else if (soldOutToday) reason = '今日限购已满，次日自动补货';
-          else if (!unlocked) reason = item.unlock_reason || item.unlock_hint || '尚未满足解锁门槛';
-          else if (!enough) reason = '还差 ' + (effPrice - points) + ' 积分';
-          else if (blockReason) reason = blockReason;
           if (reason) footer.append(node('span', 'shop-reason-hint', reason));
 
           card.append(footer);
-          group.append(card);
+          itemsGrid.append(card);
         }
+        group.append(itemsGrid);
         pane.append(group);
       }
     } else {
@@ -19210,6 +20012,7 @@
       }
       btn.onclick = () => {
         haptic(8);
+        if (activeSystemSubTab !== k) closeHubInspector({ silent: true });
         activeSystemSubTab = k;
         renderWorld(true);
       };
@@ -19220,7 +20023,30 @@
     const mkSwitchRow = (title, desc, optionsList, currentVal, onChange) => {
       const row = node('div', 'pref-row');
       const lbl = node('div', 'pref-row-label');
-      lbl.append(node('strong', '', title), node('span', '', desc));
+      const headLine = node('div', 'pref-title-line');
+      headLine.append(node('strong', '', title));
+      let descEl = null;
+      if (desc) {
+        const descKey = subKey + ':' + title;
+        const isOpen = systemDescOpenKeys.has(descKey);
+        const iBtn = node('button', 'pref-info-btn', 'ⓘ');
+        iBtn.type = 'button';
+        iBtn.setAttribute('aria-label', title + '说明');
+        iBtn.setAttribute('aria-expanded', String(isOpen));
+        descEl = node('span', 'pref-desc-note', desc);
+        descEl.hidden = !isOpen;
+        iBtn.onclick = () => {
+          haptic(6);
+          const next = descEl.hidden;
+          descEl.hidden = !next;
+          iBtn.setAttribute('aria-expanded', String(next));
+          if (next) systemDescOpenKeys.add(descKey);
+          else systemDescOpenKeys.delete(descKey);
+        };
+        headLine.append(iBtn);
+      }
+      lbl.append(headLine);
+      if (descEl) lbl.append(descEl);
       const sw = node('div', 'seg-switch');
       for (const [val, text] of optionsList) {
         const b = node('button', '', text);
@@ -20180,14 +21006,45 @@
       const ambUnknown = ambKeys.filter(k => !AMBIENT_ALL_SLOTS.includes(ambientSlotOf(k)));
       const assetRow = node('div', 'pref-row');
       const assetLbl = node('div', 'pref-row-label');
+      const assetHead = node('div', 'pref-title-line');
+      assetHead.append(node('strong', '', ambCount > 0 ? `已挂载本地背景音（${ambCount} 首）` : '本地背景音素材'));
+      const ambGuideBtn = node('button', 'pref-info-btn', 'ⓘ');
+      ambGuideBtn.type = 'button';
+      ambGuideBtn.dataset.inspectKey = 'system:ambient:guide';
+      ambGuideBtn.setAttribute('aria-expanded', String(hubInspectorState?.key === 'system:ambient:guide'));
+      ambGuideBtn.setAttribute('aria-label', '查看本地背景音目录指引');
+      ambGuideBtn.onclick = () => {
+        haptic(6);
+        openHubInspector({
+          key: 'system:ambient:guide',
+          tab: 'system',
+          title: '本地背景音目录指引',
+          subtitle: '支持 .mp3 / .ogg / .wav · 放入后点「刷新检测」生效',
+          buildBody: bodyEl => {
+            const list = node('div', 'inspector-ledger-list');
+            for (const [k, v] of [
+              ['存放目录', 'txt文件/audio/ambient/'],
+              ['分类子目录', '按「场景 / 心绪 / 主题 / 提示音」分目录放置，槽位清单见该目录 README.md'],
+              ['当前挂载', ambCount > 0 ? `${ambCount} 首（${ambCatSummary}）` : '暂未检测到音频文件'],
+              ...(ambUnknown.length ? [['未识别文件', `${ambUnknown.length} 首（${ambUnknown.join('、')}，不会播放）`]] : [])
+            ]) {
+              const r = node('div', 'inspector-ledger-row');
+              r.append(node('strong', '', k), node('span', '', v));
+              list.append(r);
+            }
+            bodyEl.append(list);
+          }
+        });
+      };
+      assetHead.append(ambGuideBtn);
       assetLbl.append(
-        node('strong', '', ambCount > 0 ? `已挂载本地背景音（${ambCount} 首）` : '等待放入本地背景音'),
+        assetHead,
         node(
           'span',
           '',
           ambCount > 0
-            ? `按分类已加载：${ambCatSummary}${ambUnknown.length ? `；未识别 ${ambUnknown.length} 首（${ambUnknown.join('、')}，不会播放）` : ''}（目录：txt文件/audio/ambient/，槽位清单见该目录 README.md）`
-            : '将背景音按「场景 / 心绪 / 主题 / 提示音」分子目录放入 txt文件/audio/ambient/（槽位清单见该目录 README.md，支持 .mp3/.ogg/.wav）后点刷新即刻生效。'
+            ? `${ambCatSummary}${ambUnknown.length ? ` · 未识别 ${ambUnknown.length} 首` : ''}`
+            : '尚未挂载音频 · 点 ⓘ 查看目录指引'
         )
       );
       const assetRefreshBtn = node('button', 'btn-outline', '刷新检测');
@@ -20247,14 +21104,42 @@
       const gSummary = gNames.map(k => `${k} ${countGreetingClips(k)} 条`).join(' · ');
       const gAssetRow = node('div', 'pref-row');
       const gAssetLbl = node('div', 'pref-row-label');
+      const gAssetHead = node('div', 'pref-title-line');
+      gAssetHead.append(node('strong', '', gTotal > 0 ? `已挂载角色入场语音（${gTotal} 条）` : '角色入场语音素材'));
+      const gGuideBtn = node('button', 'pref-info-btn', 'ⓘ');
+      gGuideBtn.type = 'button';
+      gGuideBtn.dataset.inspectKey = 'system:greetings:guide';
+      gGuideBtn.setAttribute('aria-expanded', String(hubInspectorState?.key === 'system:greetings:guide'));
+      gGuideBtn.setAttribute('aria-label', '查看角色入场语音目录指引');
+      gGuideBtn.onclick = () => {
+        haptic(6);
+        openHubInspector({
+          key: 'system:greetings:guide',
+          tab: 'system',
+          title: '角色入场语音目录指引',
+          subtitle: '支持 .mp3 / .ogg / .wav · 放入后点「刷新检测」生效',
+          buildBody: bodyEl => {
+            const list = node('div', 'inspector-ledger-list');
+            for (const [k, v] of [
+              ['存放目录', 'txt文件/audio/greetings/<角色名>/'],
+              ['命名约定', '支持 s1_ / s2_ / s3_ / night_ 阶段前缀，或任意音频文件名'],
+              ['当前挂载', gTotal > 0 ? `${gTotal} 条（${gSummary}）` : '暂未检测到音频文件']
+            ]) {
+              const r = node('div', 'inspector-ledger-row');
+              r.append(node('strong', '', k), node('span', '', v));
+              list.append(r);
+            }
+            bodyEl.append(list);
+          }
+        });
+      };
+      gAssetHead.append(gGuideBtn);
       gAssetLbl.append(
-        node('strong', '', gTotal > 0 ? `已挂载角色入场语音（共 ${gTotal} 条）` : '等待放入角色入场语音'),
+        gAssetHead,
         node(
           'span',
           '',
-          gTotal > 0
-            ? `已加载：${gSummary}（目录：txt文件/audio/greetings/<角色名>/）`
-            : '将预录音频（支持 s1_/s2_/s3_/night_ 前缀或任意 .mp3/.ogg/.wav）放入 txt文件/audio/greetings/<角色名>/ 后点刷新即刻生效。'
+          gTotal > 0 ? gSummary : '尚未挂载语音 · 点 ⓘ 查看目录指引'
         )
       );
       const gRefreshBtn = node('button', 'btn-outline', '刷新检测');
@@ -20739,6 +21624,7 @@
 
     box.replaceChildren();
     if (!w) {
+      if (hubInspectorState) closeHubInspector({ silent: true });
       box.append(node('p', 'muted', '正在读取当前存档数据……'));
       return;
     }
@@ -20752,6 +21638,14 @@
     else box.append(renderSystemTab());
 
     box.scrollTop = prevTab === activeHubTab ? prevScroll : 0;
+    if (hubInspectorState) {
+      if (hubInspectorState.tab !== activeHubTab || (hubInspectorState.charName && hubInspectorState.charName !== selectedChar)) {
+        closeHubInspector({ silent: true });
+      } else if (typeof hubInspectorState.refresh === 'function') {
+        hubInspectorState.refresh(w, panels);
+      }
+    }
+    syncHubInspectButtons();
   }
 
   function openHub(tab = 'host', charName = '', opts = {}) {
@@ -20763,6 +21657,9 @@
     haptic(8);
     uiCue(wasOpen ? 'tab' : 'sheet_open');
     if (!opts?.preserveShopContext) leaveWardrobeShop();
+    if (!wasOpen || tab !== prevTab || (charName && charName !== prevChar)) {
+      closeHubInspector({ silent: true });
+    }
     activeHubTab = tab;
     if (charName) selectedChar = charName;
     worldSignature = '';
@@ -23303,7 +24200,10 @@
       haptic(8);
       uiCue('tab');
       const prevTab = activeHubTab;
-      if (btn.dataset.tab !== activeHubTab) leaveWardrobeShop();
+      if (btn.dataset.tab !== activeHubTab) {
+        leaveWardrobeShop();
+        closeHubInspector({ silent: true });
+      }
       activeHubTab = btn.dataset.tab;
       if (activeHubTab === 'shop') void loadShop(false, { silentStart: true });
       renderWorld(true);
@@ -25496,12 +26396,34 @@
   });
   document.querySelectorAll('dialog.sheet-dialog').forEach(dlg => {
     dlg.addEventListener('click', e => {
-      if (e.target === dlg) { haptic(6); uiCue('sheet_close'); closeSheetDialog(dlg); }
+      if (e.target === dlg) {
+        haptic(6);
+        uiCue('sheet_close');
+        if (dlg.id === 'worldDialog' && hubInspectorState) { closeHubInspector(); return; }
+        closeSheetDialog(dlg);
+      }
     });
     bindSheetSwipeDismiss(dlg);
   });
+  document.querySelectorAll('[data-inspector-close]').forEach(el => {
+    el.addEventListener('click', e => {
+      e.stopPropagation();
+      haptic(6);
+      uiCue('sheet_close');
+      closeHubInspector();
+    });
+  });
   if ($('worldDialog')) {
+    $('worldDialog').addEventListener('cancel', e => {
+      if (hubInspectorState) {
+        e.preventDefault();
+        haptic(6);
+        uiCue('sheet_close');
+        closeHubInspector();
+      }
+    });
     $('worldDialog').addEventListener('close', () => {
+      closeHubInspector({ silent: true });
       stopCharGreeting();
       syncDockHubActive();
     });

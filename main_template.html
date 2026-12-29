@@ -740,6 +740,23 @@
     <div id="worldDangerFooter" class="hub-danger-footer" hidden>
       <button id="newGame" type="button" class="btn-outline archive-entry-btn">档案室（存档槽 / 序幕新局）</button>
     </div>
+
+    <div id="hubInspectorOverlay" class="hub-inspector-overlay" hidden role="dialog" aria-modal="true" aria-labelledby="hubInspectorTitle">
+      <div class="hub-inspector-backdrop" data-inspector-close aria-hidden="true"></div>
+      <div class="hub-inspector-sheet" role="document">
+        <div class="hub-inspector-handle" aria-hidden="true"><span></span></div>
+        <div class="hub-inspector-head">
+          <div class="hub-inspector-titles">
+            <strong id="hubInspectorTitle">说明详情</strong>
+            <span id="hubInspectorSub" class="hub-inspector-sub" hidden></span>
+          </div>
+          <button id="hubInspectorClose" type="button" class="close-btn hub-inspector-close" data-inspector-close aria-label="收起说明">
+            <svg viewBox="0 0 24 24" class="hud-svg" aria-hidden="true"><path d="M6 6 18 18M18 6 6 18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+          </button>
+        </div>
+        <div id="hubInspectorBody" class="hub-inspector-body"></div>
+      </div>
+    </div>
   </dialog>
 
   <!-- Quick Action Bottom Sheet (Travel & Gift) -->
