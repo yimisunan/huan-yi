@@ -510,7 +510,8 @@ class SensoryNarrativeImmersionTests(unittest.TestCase):
             {'sequence': 2, 'messages': [{'kind': 'narration', 'speaker': '', 'text': '她耳垂泛红，耳根红透。'}]},
         ]
         c_rep = sc.analyze_recent_prose_rhythm(h_cliche, current_cast=['苏婉青'], visible_heroines=['苏婉青'])
-        self.assertIn('换个还没写过的手势、语气或眼神', c_rep)
+        self.assertIn('换未写过的受力形变、衣料张力、近距温湿细节', c_rep)
+        self.assertNotIn('没变化就接着办事', c_rep)
         self.assertNotIn('若眼前有具体诱因', c_rep)  # chooses at most one
 
     # ---- 6. T4-02: 10 sensory adversarial pairs (no false touch/wash/body_acts) + positive controls ----
@@ -746,7 +747,7 @@ class SensoryNarrativeImmersionTests(unittest.TestCase):
                 director_roll={'triggered': False, 'scene_turns_in_place': 4},
             ))
             self.assertIn('【镜头切面·沈知韫】', dh.get('body_lens_cue', ''))
-            self.assertNotIn('丝袜绷紧修长腿线', dh.get('body_lens_cue', ''))
+            self.assertNotIn('超薄黑丝', dh.get('body_lens_cue', ''))
 
         # 5. Adversarial checks: non-kinetic compounds ('解释'/'解决') & negations ('不要靠近'/'别回头') do NOT trigger Turn 3 kinetic cue
         for neg_txt in ('向她解释一下今天的安排', '我们一起解决这个合同问题', '不要靠近她', '别回头看她'):
@@ -818,6 +819,422 @@ class SensoryNarrativeImmersionTests(unittest.TestCase):
             director_roll={'triggered': False, 'scene_turns_in_place': 4},
         ))
         self.assertNotIn('body_lens_cue', d_intl)
+
+    def test_10_sparse_opportunity_cooldown_and_wardrobe_physics(self):
+        proj_e = {'text': '', 'selected': [], 'omitted_count': 0, 'index': [], 'required': [], 'current': '', 'transfers': {}}
+        st = save_store.default_state()
+        st['intimate']['present_actors'] = ['徐念薇']
+        st['intimate']['room_confirmed'] = True
+        view_wei = {
+            **st,
+            'location': '工作室',
+            'cast': ['徐念薇'],
+            'panels': ['[徐念薇] 好感 60 | 羞耻 88 | 堕落 5 | 欲望 55 | 体力 95'],
+        }
+        hist_quiet2 = [
+            {'sequence': 1, 'messages': [{'kind': 'dialogue', 'speaker': '徐念薇', 'text': '先把画框挪到窗边。'}]},
+            {'sequence': 2, 'messages': [{'kind': 'dialogue', 'speaker': '徐念薇', 'text': '光线差不多了。'}]},
+        ]
+        # 1. State undertow (desire>=45) with 2 visually quiet turns unlocks Turn 3 lens for 徐念薇 (face/hand focus, no 点到即止)
+        d3 = json.loads(sc.build_user_delta(
+            ROOT, view_wei, proj_e, hist_quiet2, [], '坐下陪她聊画展', {'id': 'A', 'text': '聊画展'},
+            None, None, {'before': 100, 'kind': 'action'}, {'clock': {'day': 2, 'time': '18:00'}, 'action_index': 3}, '',
+            include_full_anchor=False, mode='dual_stream_v2', weekday='周二',
+            director_roll={'triggered': False, 'scene_turns_in_place': 3},
+        ))
+        cue_wei = d3.get('body_lens_cue', '')
+        self.assertIn('【镜头切面·徐念薇】', cue_wei)
+        self.assertNotIn('点到即止', cue_wei)
+        self.assertIn('无自然空当直接跳过推进对话', cue_wei)
+
+        # 2. Undertow respects 2-turn quiet cooldown when Turn 1 already had rich body prose
+        hist_body_t1 = [
+            {'sequence': 1, 'messages': [{'kind': 'action', 'speaker': '徐念薇', 'text': '徐念薇抬手拢发，冷白纤细的腕骨和锁骨在薄衫下很清晰。'}]},
+            {'sequence': 2, 'messages': [{'kind': 'dialogue', 'speaker': '徐念薇', 'text': '把水杯放那边就行。'}]},
+        ]
+        d3_cool = json.loads(sc.build_user_delta(
+            ROOT, view_wei, proj_e, hist_body_t1, [], '聊一下下周画展', {'id': 'A', 'text': '聊画展'},
+            None, None, {'before': 100, 'kind': 'action'}, {'clock': {'day': 2, 'time': '18:10'}, 'action_index': 3}, '',
+            include_full_anchor=False, mode='dual_stream_v2', weekday='周二',
+            director_roll={'triggered': False, 'scene_turns_in_place': 3},
+        ))
+        self.assertNotIn('body_lens_cue', d3_cool)
+
+        # 3. Wardrobe pool has valid non-empty visual_physics across all 21 outfits without banned jargon/sizes/time hardcoding
+        pool = json.loads((ROOT / 'txt文件' / '女主常服衣橱池.json').read_text(encoding='utf-8'))
+        total_outfits = 0
+        for h_name in ('沈知韫', '苏婉青', '徐念薇'):
+            for bucket in ('outer', 'home'):
+                for item in pool['heroines'][h_name][bucket]:
+                    total_outfits += 1
+                    vp = str(item.get('visual_physics') or '').strip()
+                    self.assertTrue(len(vp) >= 12, f'Missing/short visual_physics on {item.get("id")}')
+                    self.assertNotIn('36D', vp)
+                    self.assertNotIn('胸乳', vp)
+                    self.assertNotIn('深夜灯光', vp)
+                    if h_name == '徐念薇' and bucket == 'outer':
+                        self.assertNotIn('画具', vp)
+                        self.assertNotIn('松节油', vp)
+        self.assertEqual(total_outfits, 21)
+
+        # 4. Opening loungewear outfit MUST NOT leak daytime outer visual_physics (e.g. 黑丝/包臀裙) in _build_body_lens_cue
+        st_open = save_store.default_state()
+        st_open['intimate']['present_actors'] = ['沈知韫']
+        st_open['intimate']['room_confirmed'] = True
+        st_open['intimate']['attire']['沈知韫'] = {'outfit': '淡紫缎面居家服与露趾拖鞋', 'state': 'neat', 'gifted_items': []}
+        for turn_i in (4, 7, 10):
+            d_open = json.loads(sc.build_user_delta(
+                ROOT, {**st_open, 'location': '徐家主宅', 'cast': ['沈知韫'], 'panels': []},
+                proj_e, hist_quiet2, [], '聊聊午饭', {'id': 'A', 'text': '聊午饭'},
+                None, None, {'before': 100, 'kind': 'action'}, {'clock': {'day': 1, 'time': '12:30'}, 'action_index': turn_i}, '',
+                include_full_anchor=False, mode='dual_stream_v2', weekday='周日',
+                director_roll={'triggered': False, 'scene_turns_in_place': turn_i},
+            ))
+            cue_o = d_open.get('body_lens_cue', '')
+            self.assertNotIn('超薄黑丝', cue_o)
+            self.assertNotIn('红底细跟', cue_o)
+            self.assertNotIn('包臀裙落座紧箍', cue_o)
+
+        # 5. Unseen concealed underwear (protagonist_knows_worn=False) MUST NOT trigger undertow; known underwear CAN
+        st_und = save_store.default_state()
+        st_und['intimate']['present_actors'] = ['苏婉青']
+        st_und['intimate']['room_confirmed'] = True
+        st_und['intimate']['wardrobe']['苏婉青']['owned'] = [{
+            'id': 'W-TEST-1', 'name': '蕾丝透纱底裤',
+            'wardrobe': {'slot': 'panties', 'layer': 'under', 'concealable': True, 'boldness': 3},
+            'followup': {'reveal': {'protagonist_knows_worn': False}},
+        }]
+        st_und['intimate']['wardrobe']['苏婉青']['equipped']['panties'] = 'W-TEST-1'
+        self.assertFalse(sc._has_daily_undertow_window(st_und, '苏婉青', hist_quiet2, current_cast=['苏婉青']))
+        st_und['intimate']['wardrobe']['苏婉青']['owned'][0]['followup']['reveal']['protagonist_knows_worn'] = True
+        self.assertTrue(sc._has_daily_undertow_window(st_und, '苏婉青', hist_quiet2, current_cast=['苏婉青']))
+
+        # 6. Fatigue cooldown triggers across ALL 15 lenses (including face/proximity lenses) AND across multi-heroine turns
+        for h_chk, lenses in sc._HEROINE_SENSORY_LENSES.items():
+            for ln in lenses:
+                t_verb = {'sequence': 1, 'messages': [{'kind': 'action', 'speaker': h_chk, 'text': ln['cue']}]}
+                self.assertTrue(
+                    sc._turn_has_visual_lens_coverage(t_verb, [h_chk], current_cast=[h_chk]),
+                    f'Cooldown missed verbatim lens: {h_chk}/{ln["id"]}',
+                )
+        st_duo = save_store.default_state()
+        st_duo['intimate']['present_actors'] = ['沈知韫', '苏婉青']
+        st_duo['intimate']['room_confirmed'] = True
+        hist_shen_hit = [{'sequence': 3, 'messages': [{'kind': 'action', 'speaker': '沈知韫', 'text': '沈知韫交叠双腿，包臀裙绷出腰臀曲线，高跟鞋尖轻晃。'}]}]
+        d_duo_cool = json.loads(sc.build_user_delta(
+            ROOT, {**st_duo, 'location': '徐家主宅', 'cast': ['沈知韫', '苏婉青'], 'panels': []},
+            proj_e, hist_shen_hit, [], '继续聊天', {'id': 'A', 'text': '聊天'},
+            None, None, {'before': 100, 'kind': 'action'}, {'clock': {'day': 2, 'time': '16:00'}, 'action_index': 4}, '',
+            include_full_anchor=False, mode='dual_stream_v2', weekday='周二',
+            director_roll={'triggered': False, 'scene_turns_in_place': 4},
+        ))
+        self.assertNotIn('body_lens_cue', d_duo_cool)
+
+        # 7. daily_outfit_first_sight suppresses nude/half_undressed and strips visual_physics on custom outer
+        st_nude_fs = save_store.default_state()
+        st_nude_fs['intimate']['present_actors'] = ['沈知韫']
+        st_nude_fs['intimate']['room_confirmed'] = True
+        st_nude_fs['intimate']['attire']['沈知韫'] = {'outfit': 'default', 'state': 'nude', 'gifted_items': []}
+        d_nude_fs = json.loads(sc.build_user_delta(
+            ROOT, {**st_nude_fs, 'location': '徐家主宅', 'cast': ['沈知韫'], 'panels': []},
+            proj_e, hist_shen_hit, [], '说话', {'id': 'A', 'text': '说话'},
+            None, None, {'before': 100, 'kind': 'action'}, {'clock': {'day': 2, 'time': '22:00'}, 'action_index': 2}, '',
+            include_full_anchor=False, mode='dual_stream_v2', weekday='周二',
+        ))
+        self.assertNotIn('daily_outfit_first_sight', d_nude_fs)
+
+    def test_11_intimate_four_stage_lens_and_high_depravity_vocal_gate(self):
+        proj_e = {'text': '', 'selected': [], 'omitted_count': 0, 'index': [], 'required': [], 'current': '', 'transfers': {}}
+        # 1. Intimate 4-stage lens switches S1 -> S2 -> S3 -> S4 and stays strictly orthogonal to body_lens_cue
+        stage_cases = [
+            ('S1', '隔衣挑逗与边界撕裂', 'neat', 10, 10, '搂住她纤腰贴近耳侧'),
+            ('S2', '剥衣露肉与躯体显影', 'half_undressed', 25, 25, '解开她的衣扣褪下外衣'),
+            ('S3', '器官直触与进入磨合', 'nude', 60, 40, '掰开腿根扶着龟头慢慢顶进湿热穴口'),
+            ('S4', '深度抽插与高潮释放', 'nude', 85, 80, '掐紧腰臀加速抽插深顶'),
+        ]
+        for _sk, label, att_st, wet_v, org_v, act_txt in stage_cases:
+            st = save_store.default_state()
+            st['intimate']['scene_active'] = True
+            st['intimate']['room_confirmed'] = True
+            st['intimate']['privacy'] = 'locked_private'
+            st['intimate']['present_actors'] = ['徐念薇']
+            st['intimate']['attire']['徐念薇']['state'] = att_st
+            st['intimate']['wetness']['徐念薇'] = wet_v
+            view = {
+                **st,
+                'location': '工作室',
+                'cast': ['徐念薇'],
+                'panels': [
+                    '[系统宿主] 体力 95 | 积分 50 | 经验值 0 | 魅力 75 | 商业嗅觉 40',
+                    f'[徐念薇] 好感 70 | 羞耻 60 | 堕落 20 | 欲望 70 | 高潮 {org_v} | 体力 80',
+                ],
+            }
+            d = json.loads(sc.build_user_delta(
+                ROOT, view, proj_e, [], [], act_txt, {'id': 'C', 'text': act_txt},
+                None, None, {'before': 95, 'kind': 'action'}, {'clock': {'day': 3, 'time': '21:00'}, 'action_index': 2}, '',
+                include_full_anchor=False, mode='dual_stream_v2', weekday='周三',
+                director_roll={'triggered': False, 'scene_turns_in_place': 2},
+            ))
+            self.assertNotIn('body_lens_cue', d)
+            il = d.get('intimate_lens_cue', '')
+            self.assertIn(f'【亲密微距镜头·徐念薇·{label}】', il)
+            self.assertIn('[N]/[A]直白写透部位形态', il)
+            self.assertIn('[D:]守住徐念薇当下压抑失控骨相', il)
+            # Non-release S4 turn MUST NEVER direct ejaculation
+            self.assertNotIn('白浊精液', il)
+
+        # 2. Attire compatibility in intimate_lens_cue: homewear never gets 黑丝/高跟; nude never gets strip commands
+        st_hm = save_store.default_state()
+        st_hm['intimate']['scene_active'] = True
+        st_hm['intimate']['room_confirmed'] = True
+        st_hm['intimate']['present_actors'] = ['沈知韫']
+        st_hm['intimate']['attire']['沈知韫'] = {'outfit': 'default', 'state': 'neat', 'gifted_items': []}
+        for t_i in range(1, 6):
+            d_hm = json.loads(sc.build_user_delta(
+                ROOT, {**st_hm, 'location': '徐家主宅', 'cast': ['沈知韫'], 'panels': []},
+                proj_e, [], [], '轻揉她的腰侧', {'id': 'B', 'text': '轻揉腰侧'},
+                None, None, {'before': 95, 'kind': 'action'}, {'clock': {'day': t_i, 'time': '22:00'}, 'action_index': t_i}, '',
+                include_full_anchor=False, mode='dual_stream_v2', weekday='周三',
+                director_roll={'triggered': False, 'scene_turns_in_place': t_i},
+            ))
+            il_hm = d_hm.get('intimate_lens_cue', '')
+            self.assertNotIn('超薄黑丝', il_hm)
+            self.assertNotIn('细高跟', il_hm)
+
+        st_nd = copy.deepcopy(st_hm)
+        st_nd['intimate']['attire']['沈知韫'] = {'outfit': '', 'state': 'nude', 'gifted_items': []}
+        for t_i in range(1, 6):
+            d_nd = json.loads(sc.build_user_delta(
+                ROOT, {**st_nd, 'location': '徐家主宅', 'cast': ['沈知韫'], 'panels': []},
+                proj_e, [], [], '贴近轻吻她', {'id': 'B', 'text': '轻吻'},
+                None, None, {'before': 95, 'kind': 'action'}, {'clock': {'day': t_i, 'time': '22:30'}, 'action_index': t_i}, '',
+                include_full_anchor=False, mode='dual_stream_v2', weekday='周三',
+                director_roll={'triggered': False, 'scene_turns_in_place': t_i},
+            ))
+            il_nd = d_nd.get('intimate_lens_cue', '')
+            self.assertNotIn('褪下或扯开', il_nd)
+            self.assertNotIn('敞开衣襟', il_nd)
+            self.assertNotIn('黑丝', il_nd)
+
+        # 3. Edging / climax_held never emits ejaculation; explicit affirmative release DOES; post-release refractory & stamina<=15 suppress lens
+        st_edge = copy.deepcopy(st_nd)
+        st_edge['intimate']['climax_held_targets'] = ['沈知韫']
+        for t_i in range(1, 5):
+            d_ed = json.loads(sc.build_user_delta(
+                ROOT, {**st_edge, 'location': '徐家主宅', 'cast': ['沈知韫'], 'panels': ['[沈知韫] 好感 80 | 羞耻 40 | 堕落 30 | 欲望 85 | 高潮 99 | 体力 75']},
+                proj_e, [], [], '吊着她寸止不许放', {'id': 'B', 'text': '寸止'},
+                None, None, {'before': 95, 'kind': 'action'}, {'clock': {'day': t_i, 'time': '22:30'}, 'action_index': t_i}, '',
+                include_full_anchor=False, mode='dual_stream_v2', weekday='周三',
+                director_roll={'triggered': False, 'scene_turns_in_place': t_i},
+            ))
+            self.assertNotIn('白浊精液', d_ed.get('intimate_lens_cue', ''))
+
+        st_rel = copy.deepcopy(st_nd)
+        d_rel = json.loads(sc.build_user_delta(
+            ROOT, {**st_rel, 'location': '徐家主宅', 'cast': ['沈知韫'], 'panels': ['[沈知韫] 好感 80 | 羞耻 40 | 堕落 30 | 欲望 85 | 高潮 85 | 体力 75']},
+            proj_e, [], [], '沉腰顶到底直接内射灌满她', {'id': 'C', 'text': '内射'},
+            None, None, {'before': 95, 'kind': 'action'}, {'clock': {'day': 2, 'time': '22:30'}, 'action_index': 2}, '',
+            include_full_anchor=False, mode='dual_stream_v2', weekday='周三',
+        ))
+        self.assertIn('白浊精液', d_rel.get('intimate_lens_cue', ''))
+
+        st_after = copy.deepcopy(st_hm)
+        st_after['intimate']['host_phys'].update({'session_releases': 1, 'refractory': 1})
+        d_after = json.loads(sc.build_user_delta(
+            ROOT, {**st_after, 'location': '徐家主宅', 'cast': ['沈知韫'], 'panels': ['[沈知韫] 好感 80 | 羞耻 40 | 堕落 30 | 欲望 30 | 高潮 0 | 体力 70']},
+            proj_e, [], [], '抱紧她轻轻安抚擦汗', {'id': 'A', 'text': '安抚'},
+            None, None, {'before': 95, 'kind': 'action'}, {'clock': {'day': 2, 'time': '22:40'}, 'action_index': 3}, '',
+            include_full_anchor=False, mode='dual_stream_v2', weekday='周三',
+        ))
+        self.assertNotIn('intimate_lens_cue', d_after)
+
+        d_blackout = json.loads(sc.build_user_delta(
+            ROOT, {**st_nd, 'location': '徐家主宅', 'cast': ['沈知韫'], 'panels': ['[沈知韫] 好感 80 | 羞耻 40 | 堕落 30 | 欲望 80 | 高潮 80 | 体力 12']},
+            proj_e, [], [], '继续抱紧她', {'id': 'B', 'text': '继续'},
+            None, None, {'before': 95, 'kind': 'action'}, {'clock': {'day': 2, 'time': '22:45'}, 'action_index': 3}, '',
+            include_full_anchor=False, mode='dual_stream_v2', weekday='周三',
+        ))
+        self.assertNotIn('intimate_lens_cue', d_blackout)
+
+        # 4. Negation, stop, everyday verbs, remote spycam & malformed state guards
+        for stop_txt in ('停手，先休息一下', '停止抽插'):
+            d_stop = json.loads(sc.build_user_delta(
+                ROOT, {**st_hm, 'location': '徐家主宅', 'cast': ['沈知韫'], 'panels': []},
+                proj_e, [], [], stop_txt, {'id': 'A', 'text': stop_txt},
+                None, None, {'before': 95, 'kind': 'action'}, {'clock': {'day': 3, 'time': '22:00'}, 'action_index': 2}, '',
+                include_full_anchor=False, mode='dual_stream_v2', weekday='周三',
+            ))
+            self.assertNotIn('intimate_lens_cue', d_stop, f'Failed stop suppression on: {stop_txt}')
+
+        for s1_safe in ('感受到她心跳加速', '不要脱衣，只是抱着她', '先别抽插，安静贴着她', '带她进入卧室解开误会'):
+            d_safe = json.loads(sc.build_user_delta(
+                ROOT, {**st_hm, 'location': '徐家主宅', 'cast': ['沈知韫'], 'panels': ['[沈知韫] 好感 70 | 羞耻 70 | 堕落 10 | 欲望 30 | 高潮 0 | 体力 90']},
+                proj_e, [], [], s1_safe, {'id': 'A', 'text': s1_safe},
+                None, None, {'before': 95, 'kind': 'action'}, {'clock': {'day': 3, 'time': '22:00'}, 'action_index': 2}, '',
+                include_full_anchor=False, mode='dual_stream_v2', weekday='周三',
+            ))
+            self.assertIn('隔衣挑逗与边界撕裂', d_safe.get('intimate_lens_cue', ''), f'Misfired stage on: {s1_safe}')
+
+        # Remote spycam suppresses intimate_lens_cue
+        d_spy = json.loads(sc.build_user_delta(
+            ROOT, {**st_hm, 'location': '徐家主宅', 'cast': ['沈知韫'], 'panels': [], 'remote_vitals_targets': ['沈知韫']},
+            proj_e, [], [], '查看暗镜画面', None, {'code': 'inspect_deployed'}, None,
+            {'before': 95, 'kind': 'action'}, {'clock': {'day': 3, 'time': '22:00'}, 'action_index': 2}, '',
+            include_full_anchor=False, mode='dual_stream_v2', weekday='周三',
+        ))
+        self.assertNotIn('intimate_lens_cue', d_spy)
+
+        # Malformed state keys never crash helpers
+        bad_st = {
+            'location': '徐家主宅', 'cast': ['沈知韫'], 'panels': [],
+            'micro_states': {'沈知韫': 'bad'},
+            'intimate': {'scene_active': True, 'room_confirmed': True, 'present_actors': ['沈知韫'], 'tipsy_turns': ['x'], 'attire': {'沈知韫': 'neat'}, 'wetness': ['x'], 'climax_held_targets': 1},
+        }
+        self.assertIsInstance(sc._has_daily_undertow_window(bad_st, '沈知韫', []), bool)
+        self.assertIsInstance(sc._build_intimate_lens_cue(ROOT, bad_st, ['沈知韫'], '贴近她', None, [], heroines_here=['沈知韫'], scene_turns='bad', intimate_active=True, clock={'day': '第1天'}), str)
+
+        # 5. single_prefix_v2 parity: no [N]/[A] or [D:] leak into JSON mode
+        d_single = json.loads(sc.build_user_delta(
+            ROOT, {**st_nd, 'location': '徐家主宅', 'cast': ['沈知韫'], 'panels': ['[沈知韫] 好感 80 | 羞耻 40 | 堕落 30 | 欲望 85 | 高潮 50 | 体力 75']},
+            proj_e, [], [], '贴近轻吻她', {'id': 'B', 'text': '轻吻'},
+            None, None, {'before': 95, 'kind': 'action'}, {'clock': {'day': 2, 'time': '22:30'}, 'action_index': 2}, '',
+            include_full_anchor=False, mode='single_prefix_v2', weekday='周三',
+            output_contract={'format': 'json'},
+        ))
+        self.assertNotIn('[N]/[A]', d_single.get('intimate_lens_cue', ''))
+        self.assertNotIn('[D:]', d_single.get('intimate_lens_cue', ''))
+        self.assertIn('narration/action', d_single.get('intimate_lens_cue', ''))
+
+        # 6. High-depravity vocal crack ONLY unlocks at dep>=45 + high arousal + low resentment/shame + aff>=45 + sta>15 + not stopped
+        for h_vc in ('沈知韫', '苏婉青', '徐念薇'):
+            for dep_v, des_v, org_v, res_v, sh_v, aff_v, sta_v, stop_v, expect_crack in (
+                (44, 90, 50, 0, 40, 75, 80, False, False),
+                (45, 79, 50, 0, 40, 75, 80, False, False),
+                (45, 80, 50, 0, 40, 75, 80, False, True),
+                (45, 50, 75, 0, 40, 75, 80, False, True),
+                (50, 85, 50, 35, 40, 75, 80, False, False),  # high resentment blocked
+                (50, 85, 50, 0, 65, 75, 80, False, False),   # high shame blocked
+                (50, 85, 50, 0, 40, 40, 80, False, False),   # low aff blocked
+                (50, 85, 50, 0, 40, 75, 12, False, False),   # blackout blocked
+                (50, 85, 50, 0, 40, 75, 80, True, False),    # contact_stopped blocked
+            ):
+                st_v = save_store.default_state()
+                st_v['contact_stopped'] = stop_v
+                st_v['npc_mind'][h_vc]['resentment'] = res_v
+                st_v['intimate']['scene_active'] = True
+                st_v['intimate']['privacy'] = 'locked_private'
+                st_v['intimate']['present_actors'] = [h_vc]
+                view_v = {
+                    **st_v,
+                    'location': '徐家主宅',
+                    'cast': [h_vc],
+                    'panels': [
+                        '[系统宿主] 体力 95 | 积分 50 | 经验值 0 | 魅力 75 | 商业嗅觉 40',
+                        f'[{h_vc}] 好感 {aff_v} | 羞耻 {sh_v} | 堕落 {dep_v} | 欲望 {des_v} | 高潮 {org_v} | 体力 {sta_v}',
+                    ],
+                }
+                brief_v = sc.compile_state_qualitative_brief(view_v, memory_text='')
+                if expect_crack:
+                    self.assertIn('【高堕落声轨裂口】', brief_v)
+                    self.assertNotIn('[D:]', brief_v)
+                else:
+                    self.assertNotIn('【高堕落声轨裂口】', brief_v)
+
+    def test_12_anti_euphemism_radar_and_zone2_somatic_directness(self):
+        # 1. Anti-euphemism radar catches literary masking in intimate mode (>=1) and daily mode (>=2, including same phrase x2)
+        h_mask_intl = [
+            {'sequence': 1, 'messages': [{'kind': 'narration', 'speaker': '', 'text': '滚烫的浪潮席卷全身，两人在欲海中灵魂交融。'}]},
+            {'sequence': 2, 'messages': [{'kind': 'action', 'speaker': '苏婉青', 'text': '她喘息着贴紧你的胸口。'}]},
+        ]
+        hint_i = sc.analyze_recent_prose_rhythm(h_mask_intl, current_cast=['苏婉青'], intimate_active=True)
+        self.assertIn('抽象文艺打码词', hint_i)
+        self.assertIn('直接写出具体身体部位、受力形变', hint_i)
+        # Suppressed when contact_stopped=True
+        self.assertNotIn('抽象文艺打码词', sc.analyze_recent_prose_rhythm(h_mask_intl, current_cast=['苏婉青'], intimate_active=True, contact_stopped=True))
+        # Protocol-neutral in single_prefix_v2
+        hint_s = sc.analyze_recent_prose_rhythm(h_mask_intl, current_cast=['苏婉青'], intimate_active=True, is_single=True)
+        self.assertIn('旁白与动作', hint_s)
+        self.assertNotIn('[N]/[A]', hint_s)
+
+        # Real 1-hit negative control in daily mode (1 match does NOT trigger daily >=2 threshold)
+        h_mask_daily_one = [
+            {'sequence': 1, 'messages': [{'kind': 'narration', 'speaker': '', 'text': '她曼妙的身姿走过客厅。'}]},
+            {'sequence': 2, 'messages': [{'kind': 'dialogue', 'speaker': '沈知韫', 'text': '文件放桌上吧。'}]},
+        ]
+        self.assertNotIn('抽象文艺打码词', sc.analyze_recent_prose_rhythm(h_mask_daily_one, current_cast=['沈知韫'], intimate_active=False))
+
+        # Repeating the SAME euphemism twice across 2 daily turns MUST trigger daily radar
+        h_mask_daily_same_x2 = [
+            {'sequence': 1, 'messages': [{'kind': 'narration', 'speaker': '', 'text': '衬衫勾勒出她曼妙的曲线。'}]},
+            {'sequence': 2, 'messages': [{'kind': 'narration', 'speaker': '', 'text': '灯光下曼妙的曲线格外显眼。'}]},
+        ]
+        hint_d2 = sc.analyze_recent_prose_rhythm(h_mask_daily_same_x2, current_cast=['苏婉青'], intimate_active=False)
+        self.assertIn('抽象文艺打码词', hint_d2)
+        self.assertIn('无契机干脆推进对话', hint_d2)
+
+        # Dialogue/thought lines never trigger #15 narration euphemism radar
+        h_mask_dlg_only = [
+            {'sequence': 1, 'messages': [{'kind': 'dialogue', 'speaker': '沈知韫', 'text': '别扯什么灵魂交融和滚烫的浪潮。'}]},
+            {'sequence': 2, 'messages': [{'kind': 'thought', 'speaker': '徐志北', 'text': '这气氛简直欲海翻腾。'}]},
+        ]
+        self.assertNotIn('抽象文艺打码词', sc.analyze_recent_prose_rhythm(h_mask_dlg_only, current_cast=['沈知韫'], intimate_active=True))
+
+        # 2. Zone 2 somatic_lead, body_dev & host_phys are scrubbed of soft literary euphemisms, cross-heroine bleed, and 36D digits
+        st_s = save_store.default_state()
+        st_s['intimate']['scene_active'] = True
+        st_s['intimate']['privacy'] = 'locked_private'
+        st_s['intimate']['present_actors'] = ['苏婉青']
+        st_s['intimate']['wetness']['苏婉青'] = 85
+        st_s['intimate']['body_dev']['苏婉青']['core'] = 85
+        st_s['intimate']['body_dev']['苏婉青']['chest'] = 85
+        st_s['intimate']['host_phys'].update({'desire': 90, 'climax': 85, 'edging_streak': 2})
+        view_s = {
+            **st_s,
+            'location': '市中心顶层公寓',
+            'cast': ['苏婉青'],
+            'panels': [
+                '[系统宿主] 体力 95 | 积分 50 | 经验值 0 | 魅力 75 | 商业嗅觉 40',
+                '[苏婉青] 好感 80 | 羞耻 45 | 堕落 40 | 欲望 85 | 高潮 85 | 体力 75 | 内射 6次',
+            ],
+        }
+        brief_s = sc.compile_state_qualitative_brief(view_s, memory_text='', text='指尖探进她湿热小穴并揉捏胸口和手腕')
+        for banned_euph in ('滚烫浪潮', '躯体深处潮湿充盈', '极敏渊薮', '腿心私密深处', '36D', '冷白指尖与腕骨'):
+            self.assertNotIn(banned_euph, brief_s)
+        self.assertIn('阴唇', brief_s)
+        self.assertIn('小穴', brief_s)
+        self.assertIn('肉棒', brief_s)
+        self.assertNotIn('85', brief_s)
+
+        # Clothed non-intimate sheer underwear at wet>=80 stays wearer-only (no visual translucency leak)
+        st_sheer = save_store.default_state()
+        st_sheer['intimate']['scene_active'] = False
+        st_sheer['intimate']['present_actors'] = ['苏婉青']
+        st_sheer['intimate']['wetness']['苏婉青'] = 85
+        st_sheer['intimate']['wardrobe']['苏婉青']['owned'] = [{
+            'id': 'W-SHEER', 'name': '薄纱底裤',
+            'wardrobe': {'slot': 'panties', 'layer': 'under', 'concealable': True, 'boldness': 3, 'traits': ['sheer']},
+        }]
+        st_sheer['intimate']['wardrobe']['苏婉青']['equipped']['panties'] = 'W-SHEER'
+        b_sheer = sc.compile_state_qualitative_brief({**st_sheer, 'location': '市中心顶层公寓', 'cast': ['苏婉青'], 'panels': ['[苏婉青] 好感 70 | 羞耻 60 | 堕落 10 | 欲望 60 | 体力 80']}, memory_text='')
+        self.assertIn('仅当事人本人可感，外人不可见', b_sheer)
+        self.assertNotIn('湿亮轮廓愈难遮掩', b_sheer)
+
+        # 3. Static headroom holds strictly under dev-guardrails.md across all 3 styles, stage1/stage3, and Stage 2
+        for style in ('natural', 'faithful', 'silent'):
+            z0 = sc.build_zone0_global(ROOT, mode='dual_stream_v2', protagonist_style=style)
+            self.assertLess(len(z0), 8500)
+        st3 = {'location': '徐家主宅', 'cast': ['沈知韫', '苏婉青', '徐念薇'], 'panels': [], 'intimate': {}, 'mechanics': {}}
+        for stg in ('stage1', 'stage3'):
+            z1_intl = sc.build_zone1_scene(
+                ROOT, st3, st3['cast'], mode='dual_stream_v2', protagonist_style='natural',
+                frozen_flags={'vig': False, 'intl': True, 'char_stage': {h: stg for h in st3['cast']}, 'unlocked_secrets': (), 'info_gap': False},
+            )
+            z1_vig_intl = sc.build_zone1_scene(
+                ROOT, st3, st3['cast'], mode='dual_stream_v2', protagonist_style='natural',
+                frozen_flags={'vig': True, 'intl': True, 'char_stage': {h: stg for h in st3['cast']}, 'unlocked_secrets': (), 'info_gap': False},
+            )
+            self.assertLess(len(z1_intl), 6400, f'Zone 1 ({stg} 3H+intl) exceeded 6400: {len(z1_intl)}')
+            self.assertLess(len(z1_vig_intl), 7100, f'Zone 1 ({stg} 3H+vig+intl) exceeded 7100: {len(z1_vig_intl)}')
 
 
 if __name__ == '__main__':

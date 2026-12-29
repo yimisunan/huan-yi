@@ -530,7 +530,8 @@ class StoryCompilerTests(unittest.TestCase):
         self.assertNotIn('自然连贯 [D:徐志北]', z0_s)
         self.assertNotIn('[D:晚辈] 行，我知道了', z0_s)
         self.assertIn('自然活人口语', z0_f)
-        self.assertIn('直白形体与动态着装反差', z0_f)
+        self.assertIn('五维直白显影 × 稀疏自然契机', z0_f)
+        self.assertIn('画声分轨原则', z0_f)
 
         state3 = dict(self.state, cast=['沈知韫', '苏婉青', '徐念薇'])
         z1_n = sc.build_zone1_scene(ROOT, state3, state3['cast'], [], self.memory_text, mode='dual_stream_v2', protagonist_style='natural')
@@ -2274,7 +2275,7 @@ class StoryCompilerTests(unittest.TestCase):
                 'intimate': {'scene_active': True, 'privacy': 'locked_private', 'present_actors': [h], 'wetness': {h: 55}},
             }
             briefs[h] = sc.compile_state_qualitative_brief(st_h, memory_text='')
-        self.assertIn('情潮翻涌、一向端严的声线与指尖透出难以遮掩的发软燥热', briefs['沈知韫'])
+        self.assertIn('熟龄躯体滚烫充血、腰臀发软泛热、细汗浸湿冷白颈侧', briefs['沈知韫'])
         self.assertIn('个人敏感差异（仅相关接触时参考）：足踝与足弓', briefs['沈知韫'])
         self.assertIn('个人敏感差异（仅相关接触时参考）：锁骨与胸口', briefs['苏婉青'])
         self.assertIn('个人敏感差异（仅相关接触时参考）：指尖与腕骨', briefs['徐念薇'])

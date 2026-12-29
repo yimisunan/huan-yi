@@ -815,7 +815,7 @@ class StatTensionAndSubtextTests(unittest.TestCase):
         brief = sc.compile_state_qualitative_brief(foot_state, mem)
         self.assertIn('沈知韫当下心理与边界', brief)
         self.assertIn('互动基调偏嘴硬动摇', brief)
-        self.assertIn('情潮翻涌、一向端严的声线与指尖透出难以遮掩的发软燥热', brief)
+        self.assertIn('熟龄躯体滚烫充血、腰臀发软泛热、细汗浸湿冷白颈侧', brief)
         self.assertIn('身体背叛的羞耻反差越刺眼', brief)
         self.assertIn('个人敏感差异（仅相关接触时参考）：足踝与足弓', brief)
         self.assertIn('亲密进行态(第7拍', brief)

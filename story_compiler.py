@@ -129,55 +129,55 @@ _PLAYER_ACTION_EMBODIMENT_RE = re.compile(
     r'伸手|抬手|俯身|弯腰|走近|靠近|凑近|贴近|坐下|起身|转身|递|倒|接过|拉住|握住|扶|抱|搂|揽|摸|揉|捏|抓|贴|吻|亲|舔|压|推|按|抽|插|顶|操|肏|感受|脱|解开|撩起|掀开|放|拿|递给|塞进|扣住|捏住|托住'
 )
 
-# 5-Zone × 4-Tier concrete literary sensory enactment bank (Zone 2 only; zero digits, zero game jargon)
+# 5-Zone × 4-Tier concrete visual/somatic enactment bank (Zone 2 only; zero digits, zero game jargon)
 _BODY_ZONE_PROSE_LABELS = {
     'oral': '唇瓣与耳侧',
     'hand': '指尖与腕骨',
     'chest': '锁骨与胸口',
     'foot': '足踝与足弓',
-    'core': '腿心私密深处',
+    'core': '腿心阴唇与小穴',
 }
 _BODY_DEV_TIER_PROSE = {
     'oral': {
-        0: '唇瓣与耳侧尚显生涩，初遭贴近轻吻更易惊悸僵硬、本能偏头避让',
-        1: '唇瓣与耳侧渐生细密酥麻，气息贴近便易耳尖发烫、语尾微滞',
-        2: '唇瓣与耳侧已熟记纠缠热意，一经轻吻摩挲便呼吸发软、难以彻底推拒',
-        3: '唇瓣与耳侧沦为极敏弱点，气息与吻意一落便喉间发颤、理智瞬时失守',
+        0: '唇瓣与耳侧尚显生涩，初遭逼近亲吻便颈项绷紧、偏头避让，耳根迅速发红',
+        1: '唇瓣与耳侧一经含吻吮蹭便泛红发烫，舌尖微缩、话尾卡在喉间发紧',
+        2: '唇瓣与耳侧已熟记纠缠湿热，嘴唇被吻得充血泛亮水光，顺着呼吸微张难彻底推开',
+        3: '唇瓣与耳侧一被贴耳吐气或深吻便颈侧起颤、舌尖发软纠缠，吞咽水声藏不住',
     },
     'hand': {
-        0: '指尖与腕骨尚存防备，被扣住时多为紧绷抗拒与试图抽离',
-        1: '指尖与腕骨对滚烫掌心渐生微颤，扣紧时反抗力道暗暗发松',
-        2: '指尖与腕骨已习惯十指纠缠的温度，脉搏发烫、被握住便易牵动心神失稳',
-        3: '指尖与腕骨极度敏锐，被扣紧摩挲便眼尾泛红、浑身力气顺着掌心发软',
+        0: '指尖与腕骨尚存戒备，被扣住时指节绷直泛白、本能用力抽离',
+        1: '指尖与腕骨贴上滚烫掌心便泛红发颤，腕下脉搏骤急、挣扎力道暗暗松泄',
+        2: '修长十指与腕骨已熟记被钳制纠缠的滚烫触感，指腹摩挲指缝便掌心潮软、泛红发抖',
+        3: '指尖与腕骨一被单手扣紧或慢揉指缝便眼尾烧红、十指失力发颤却反手攥紧不放',
     },
     'chest': {
-        0: '锁骨与胸口尚存强烈羞怯，触及便易紧绷倒抽冷气、本能抬手护挡',
-        1: '锁骨与胸口初生细密酥热，隔衣轻抚亦易泛起薄红与微促起伏',
-        2: '锁骨与胸口已熟记被反复抚弄的滚烫滋味，一经贴压便软喘泛潮、遮掩愈显无力',
-        3: '锁骨与胸口沦为最难招架的极敏地带，稍加揉按贴近便声线碎软、浑身轻颤失守',
+        0: '锁骨与奶子尚极羞怯敏感，初遭揉按便胸口骤紧倒抽冷气、本能抬手死护',
+        1: '饱满奶子与乳尖一经揉捏便充血发胀变硬，隔衣搓弄也能顶起凸点、雪白上胸迅速泛红',
+        2: '乳房已熟记被掌心挤压揉弄的滚烫力道，乳头充血硬挺泛红、稍加捏弄便软喘挺胸',
+        3: '敏感胸口与硬挺乳尖一触即溃，掌心陷进软肉揉搓挤变形便喉间发软失声、腿根发抖',
     },
     'foot': {
-        0: '足踝与足弓尚极生涩矜持，突遭触碰多为惊羞缩脚与骤冷防备',
-        1: '足踝与足弓渐生奇异酥麻，被托起轻揉时足尖微蜷、呼吸暗乱',
-        2: '足踝与足弓已熟记被掌心掌控的战栗感，一经摩挲便腰腿发软、端庄仪态难以为继',
-        3: '足踝与足弓已化作最致命的极敏弱点，指腹轻划足弓便足尖绷颤、压不住沙哑轻喘',
+        0: '足踝与足弓尚极矜持，突遭托握便脚背绷直猛缩、脸色骤冷戒备',
+        1: '足踝与足弓被掌心握紧慢揉时脚趾无意识蜷紧、白腻足背泛起薄红，呼吸暗乱',
+        2: '足弓与脚背已熟记被贴肤摩挲掌控的刺激，指腹一刮足心便小腿肌肉发颤、腰腿发软',
+        3: '脚踝与高足弓一经掌心揉按或唇舌贴蹭便脚趾死死绷蜷、连带腿根骤紧，压不住低哑喘息',
     },
     'core': {
-        0: '腿心私密深处尚极紧绷陌生，逼近探触最易激起惊惶抗拒与强烈羞悸',
-        1: '腿心私密深处防线初松，试探触及已能牵出细碎湿热与失控轻颤',
-        2: '腿心私密深处已熟记被反复挑逗填满的滚烫节奏，贴近便迅速泛潮发软迎合',
-        3: '腿心私密深处已彻底化作一触即溃的极敏渊薮，稍加深探便呼吸失律、无力自持',
+        0: '腿心阴唇与小穴尚极窄紧生涩，指尖逼近探触便大腿死死夹紧、惊惶发抖抗拒',
+        1: '阴唇充血泛粉发烫，指尖试探抵蹭穴口便渗出温热湿滑水意，腿根不自主微颤松开',
+        2: '小穴已熟记被撑开揉弄顶入的滚烫摩擦，一经碰触便迅速充血肿软、淫水泛亮并主动裹紧',
+        3: '阴蒂与湿热小穴一触即溃，指尖刚抵上肿胀发亮的穴口便淫水直冒、内壁高频痉挛绞紧',
     },
 }
 _SIG_LV3_PROSE = {
-    ('沈知韫', 'foot'): '纤细足踝与白腻足弓早已沦为最致命的极敏弱点，端庄鞋尖下微微发颤、一经掌心揉按便彻底压不住熟女失守的沙哑轻喘',
-    ('苏婉青', 'chest'): '精致锁骨与丰盈胸口早已沦为最难自持的极敏弱点，温软起伏一经贴近揉弄便迅速泛潮软喘、羞窘与贪恋交织难掩',
-    ('徐念薇', 'hand'): '冷白指尖与偏凉腕骨早已沦为最敏锐的破防口，十指一旦被扣紧摩挲便眼尾漫红、紧绷躯壳顺着滚烫脉搏一点点发软',
+    ('沈知韫', 'foot'): '纤细脚踝与白腻高足弓早已极度敏感，掌心一握紧揉按足弓便脚趾绷蜷泛红、连带修长腿根发抖，彻底压不住熟女低哑失守喘息',
+    ('苏婉青', 'chest'): '沉甸饱满的大奶与娇嫩乳尖早已极度敏感，掌心一陷进雪白乳肉揉搓挤变形、乳头迅速充血硬挺，胸口剧烈起伏泛红、软喘求饶藏不住',
+    ('徐念薇', 'hand'): '修长冷白十指与偏凉腕骨早已是最致命的破防口，单手一钳紧细腕、指腹慢搓指缝与食指薄茧，薄红立刻烧上她冷白眼尾颧骨、浑身沿着腕脉发颤失力',
 }
 _BD_BREAKTHROUGH_PROSE = {
-    1: '初生细密酥麻，防线开始对这处触碰暗暗松动',
-    2: '已熟记被反复抚弄的失控滋味，一经贴近便易发软泛潮',
-    3: '彻底沦为最难自持的极敏弱点，稍加撩拨便呼吸失律、难以招架',
+    1: '刚经开发充血泛红，碰触时防线开始松动发颤',
+    2: '已熟记被反复揉弄刺激的肉体反应，一经触碰便迅速充血发软泛潮',
+    3: '彻底沦为一碰即溃的极敏部位，稍加揉按顶弄便失声痉挛难以招架',
 }
 _HEROINE_RETAG = {'沈知韫': '[clenched teeth, husky, breathless]', '苏婉青': '[moaning softly, breathy, whimpering]', '徐念薇': '[tight, breathless, shaky breath]'}
 _PLAYER_ZONE_TOUCH_PATTERNS = {
@@ -724,7 +724,7 @@ def contact_stopped(text):
     if re.search(r'(?:松开|放开)(?:了)?(?:她)?(?:的)?(?:手腕|手臂|手|腰|肩膀)[^。！？\n]{0,8}(?:改|转而|顺势|改为|搂|揽|吻|抱|摸|按|贴|压)', s):
         return False
     return bool(re.search(
-        r'叫停|说停|(?<!别)(?<!不要)(?<!别再)(?<!不)(?:停一下|停下来|停手)|(?<!改)(?<!顺势)松开(?!(?:手腕|手臂|手)?(?:去|改|转而|顺势|搂|揽|吻|抱|摸))|别碰|不要继续|有人进来|到此为止|(?:^|[，。！「“\s])(?<!别)(?<!不)停(?:$|[，。！」”\s])',
+        r'叫停|说停|(?<!别)(?<!不要)(?<!别再)(?<!不)(?:停一下|停下来|停手|停止(?:抽插|顶撞|动作|继续|亲密)?)|(?<!改)(?<!顺势)松开(?!(?:手腕|手臂|手)?(?:去|改|转而|顺势|搂|揽|吻|抱|摸))|别碰|不要继续|有人进来|到此为止|(?:^|[，。！「“\s])(?<!别)(?<!不)停(?:$|[，。！」”\s])',
         s,
     ))
 
@@ -1497,21 +1497,21 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
         phys_parts = []
         if physical:
             if h_climax >= 100:
-                phys_parts.append('宿主射精临界已满(一触即发，后续选择由玩家决定，不代为释放)')
+                phys_parts.append('下身肉棒滚烫胀硬、龟头胀满紧绷(射精临界已满，一触即发，后续释放方式由玩家决定，严禁代打释放)')
             elif h_climax >= 80:
                 if h_edge >= 3:
-                    phys_parts.append(f'宿主极限控场(临射边缘已连蓄{h_edge}轮，耐力承压，严禁代打擅自射精)')
+                    phys_parts.append(f'宿主极限控场(肉棒青筋怒张、龟头滚烫胀痛已连蓄{h_edge}次逼近射精边缘，严禁代打擅自射精)')
                 else:
-                    edge_tag = f'，已连蓄{h_edge}轮' if h_edge >= 2 else ''
-                    phys_parts.append(f'宿主临射边缘(小腹发紧克制控场{edge_tag}，严禁代打擅自射精)')
+                    edge_tag = f'，已连蓄{h_edge}次' if h_edge >= 2 else ''
+                    phys_parts.append(f'肉棒滚烫胀硬、龟头紧绷逼近射精临界(小腹发紧克制控场{edge_tag}，严禁代打擅自射精)')
             elif h_climax >= 40:
-                phys_parts.append('宿主快感明显攀升(刺激累积中)')
+                phys_parts.append('宿主快感明显攀升(下身肉棒彻底硬挺发烫、柱身充血敏感)')
         if h_des >= 85:
-            phys_parts.append('宿主欲火高炽·控欲边缘(支配与掠夺张力拉满，克制或推进全由玩家定夺)')
+            phys_parts.append('宿主欲火高炽·控欲边缘(小腹窜热难耐、下身硬胀抵着布料发紧，推进或克制全由玩家定夺)')
         elif h_des >= 70 or (physical and h_des >= 60):
-            phys_parts.append('宿主欲火灼烫(呼吸微沉，压着隐秘念头)' if not physical else '宿主欲火灼烫')
+            phys_parts.append('喉结发紧、小腹燥热、裤裆明显发紧发胀(压着滚烫念头)' if not physical else '肉棒滚烫硬胀、呼吸沉烫')
         elif physical and h_des >= 30:
-            phys_parts.append('宿主情欲渐起')
+            phys_parts.append('下身充血发胀、体温升高')
         h_sess_rel = int(hp.get('session_releases', 0) or 0)
         if physical and h_ref > 0:
             if h_ref >= 2:
@@ -2269,42 +2269,42 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
         if relevant and scene_on:
             if name in climax_held_sc or orgasm >= 99:
                 _edge_anchor = {
-                    '沈知韫': '【寸止临界崩溃】被刻意吊在绝顶最后一寸的崩溃边缘，嗓音压哑发抖、眼尾潮红却仍死咬端庄不肯轻易开口求饶',
-                    '苏婉青': '【寸止临界崩溃】被死死悬在绝顶临界线却不得释放，双腿紧夹轻颤、眼尾泛泪几乎要软声哀求别再吊着她',
-                    '徐念薇': '【寸止临界崩溃】浑身紧绷细颤悬在崩溃边缘，清冷黑眸烧得滚烫、咬唇倔强赌气却快压不住失声抽气',
-                }.get(name, '【寸止临界崩溃】被死死悬在绝顶临界最后一寸不得释放，呼吸碎乱颤栗、随时可能彻底溃堤')
+                    '沈知韫': '【寸止临界崩溃】被死死吊在高潮前最后一寸，小腹抽紧、腿根发抖、穴肉高频绞吸，嗓音压哑发颤、眼尾潮红却仍死咬端庄不肯轻易求饶',
+                    '苏婉青': '【寸止临界崩溃】被死死悬在高潮临界线不得释放，雪白胸口急促起伏、圆润双腿死夹发抖、淫水直淌，眼尾泛泪几乎要哭喘哀求别再吊着她',
+                    '徐念薇': '【寸止临界崩溃】冷白躯壳弓紧细颤、指节抓皱床单泛白、薄红烧透眼尾颧骨、穴口痉挛绞紧，咬肿淡粉下唇倔强瞪你却快压不住失声抽气',
+                }.get(name, '【寸止临界崩溃】被死死悬在高潮最后一寸不得释放，小腹痉挛抽紧、腿根打颤、呼吸碎乱')
                 somatic_lead.append(_edge_anchor)
             elif orgasm >= 80:
                 _peak_anchor = {
-                    '沈知韫': '濒临失守顶点，平日冷硬威仪的声线碎成低哑急喘，躯体在滚烫浪潮下剧烈摇晃',
-                    '苏婉青': '濒临失守顶点，呼吸凌乱甜哑、温软身段止不住发软轻颤，理智几乎被热浪融化',
-                    '徐念薇': '濒临失守顶点，锁骨发烫、咬字绷紧发颤，清醒眼底映着快要压不住的失控波澜',
-                }.get(name, '濒临失守顶点，气息凌乱急促，理智与防线在滚烫浪潮下剧烈摇晃')
+                    '沈知韫': '逼近高潮顶点，胸口与丰满腰腹泛起大片熟红、腿根剧烈打颤、湿热穴肉一阵阵死命绞紧，平日冷硬声线碎成低哑急喘',
+                    '苏婉青': '逼近高潮顶点，沉甸雪白奶子随急促呼吸剧烈晃动、浑身奶白皮肉透粉泛汗、阴唇肿胀湿滑紧夹，甜哑哭喘几乎压不住',
+                    '徐念薇': '逼近高潮顶点，冷白脸颊颧骨炸开大片刺眼潮红、偏凉细腕与十指剧烈发抖、紧致穴肉高频抽搐绞紧，黑眸烧红仍倔强咬字发颤',
+                }.get(name, '逼近高潮顶点，小腹抽紧、腿根剧烈发抖、穴肉高频绞吸，气息碎乱急促')
                 somatic_lead.append(_peak_anchor)
             elif orgasm >= 70:
-                somatic_lead.append('快感迅速拔高逼近失守线，呼吸节奏明显失衡、防线剧烈动摇')
+                somatic_lead.append('高潮感迅速攀升，小腹发紧微颤、乳头充血硬挺、湿热穴肉收紧抽动，呼吸彻底失衡')
             elif orgasm >= 40:
-                somatic_lead.append('快感持续上涌叠加，肢体渐软发烫、压抑的吐息与细微战栗越来越藏不住')
+                somatic_lead.append('肉体刺激持续叠加，胸口与颈侧泛红出汗、乳尖发硬、大腿根绷颤、压抑喘息藏不住')
             if orgasm >= 75 and host_clx_sc >= 75 and host_ref_sc == 0:
-                somatic_lead.append('【双人同频窗口】她与你正同时逼近绝顶临界，顺势契合节奏极易共赴同频高潮（不代打释放）')
+                somatic_lead.append('【双人同频窗口】她小穴高频绞紧抽搐与你临射临界高度重合，顺势顶弄极易共赴同频高潮（不代打释放）')
         if in_room_here:
             if scene_on:
-                _shame_contrast = '，理智越想端住体面与称谓，身体背叛的羞耻反差越刺眼' if shame >= 70 else ''
+                _shame_contrast = '，理智越想端住体面与称谓，皮肉泛红充血、腿心湿滑下身体背叛的羞耻反差越刺眼' if shame >= 70 else ''
                 _des_flavor = {
                     '沈知韫': {
-                        100: '理智彻底溃堤、女总裁端庄外壳尽碎，躯体发软颤栗却带着病态占有欲紧攥不放',
-                        80: '情欲紧绷在临界平台（极易被霸道气场压迫或羞辱戳破防线直冲溃堤），冷硬体面下呼吸已压不住滚烫乱颤',
-                        60: '情潮翻涌、一向端严的声线与指尖透出难以遮掩的发软燥热' + ('，眼底却强撑冷硬屈辱' if aff < 45 else ('，暗藏隐秘贪恋' if aff >= 65 else '')) + _shame_contrast,
+                        100: '女总裁端庄外壳在肉体失控下彻底撕裂，胸腰泛红渗汗、丰臀主动迎合顶撞、穴肉死缠不放，沙哑低喘透着病态占有',
+                        80: '情欲抵至临界，胸口剧烈起伏、腿根紧绷发抖、粉褐乳头充血硬挺，冷硬声线压不住滚烫乱喘',
+                        60: '熟龄躯体滚烫充血、腰臀发软泛热、细汗浸湿冷白颈侧' + ('，眼底强撑冷硬屈辱' if aff < 45 else ('，暗藏隐秘贪恋' if aff >= 65 else '')) + _shame_contrast,
                     },
                     '苏婉青': {
-                        100: '彻底忘却大嫂礼数与婚戒束缚，温软躯体发烫溃堤、眼尾含泪顺从迎合',
-                        80: '情欲蓄至临界平台（借压迫或低声戳破便会彻底溃堤），羞窘灼烧反衬出无力抗拒的湿软颤栗',
-                        60: '情潮涌起、羞窘与滚烫交织让温婉身段发软泛红' + ('，唇瓣咬紧难掩委屈自厌' if aff < 45 else ('，藏不住偷情般的软糯贪欢' if aff >= 65 else '')) + _shame_contrast,
+                        100: '彻底忘却大嫂礼数与婚戒束缚，雪白奶子与丰软圆臀泛起大片粉红汗光、腿心淫水泛滥，眼尾含泪主动迎合揉弄顶撞',
+                        80: '情欲蓄至临界，沉甸大奶起伏泛红、乳尖硬挺、腰窝塌软、腿心湿热难耐，羞窘哭喘里毫无招架之力',
+                        60: '奶白身段滚烫发软、锁骨上胸透出浅粉红晕、呼吸湿热发颤' + ('，唇瓣咬紧难掩委屈自厌' if aff < 45 else ('，藏不住偷情般的软糯贪欢' if aff >= 65 else '')) + _shame_contrast,
                     },
                     '徐念薇': {
-                        100: '冷白躯体滚烫彻底失守，黑眸却依旧烧着执拗清醒的火，咬唇颤栗着死死盯住你',
-                        80: '情欲抵至临界平台（再加压迫或羞辱挑破即彻底溃堤），清冷疏离下锁骨发烫、喘息压成危险的细颤',
-                        60: '情潮渐烈、清冷孤傲的肌肤开始不自觉发烫发紧' + ('，越动情眼神越冷刺防备' if aff < 45 else ('，清醒着放任偏执烧开' if aff >= 65 else '')) + _shame_contrast,
+                        100: '瓷白躯体烧出大片刺眼红晕、细长冷白十指发白死攥着你、腿根发颤湿热难控，黑眸却烧红死死盯住你清醒沉沦',
+                        80: '情欲抵至临界，冷白眼尾颧骨染透潮红、淡粉薄唇咬出湿亮水光、胸口急促起伏、十指腕骨细颤难停',
+                        60: '瓷白皮肤迅速漫开薄红热意、偏凉腕骨脉搏狂跳、呼吸绷紧发烫' + ('，越动情眼神越冷刺防备' if aff < 45 else ('，红着眼尾放任偏执烧开' if aff >= 65 else '')) + _shame_contrast,
                     },
                 }.get(name, {})
                 if desire >= 100 and 100 in _des_flavor:
@@ -2314,28 +2314,46 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
                 elif desire >= 60 and 60 in _des_flavor:
                     somatic_lead.append(_des_flavor[60])
                 elif desire >= 35:
-                    somatic_lead.append('躯体初生细微燥热与敏感，呼吸略浅，理智察觉到身体开始松动')
+                    somatic_lead.append('肌肤初起燥热泛红、胸口起伏略促、呼吸发烫，身体开始松动')
+                _stopped_now_sc = bool((state or {}).get('contact_stopped')) or contact_stopped(text)
+                if (
+                    relevant and (not _stopped_now_sc)
+                    and npc_st > 15 and (not heavy_drunk_sc)
+                    and dep >= 45 and resentment < 30 and shame < 60 and aff >= 45
+                    and (desire >= 80 or orgasm >= 75 or name in climax_held_sc)
+                ):
+                    _vocal_crack = {
+                        '沈知韫': '【高堕落声轨裂口】开口台词仍保沙哑低沉熟女底色，临界失控一瞬可偶发1句失口直白语（如哑声承认里面被顶软了/不准拔出去），禁无脑飙脏话',
+                        '苏婉青': '【高堕落声轨裂口】开口台词仍保湿软发颤偷情娇怯底色，崩溃临界可偶发1句直白哭喘求饶（如轻点操/要被弄坏了），禁崩成粗口木偶',
+                        '徐念薇': '【高堕落声轨裂口】开口台词仍保红眼咬唇清醒带刺底色，失守临界可偶发1句锋利直白的堕落低语（如承认湿透/反扣不许停），禁媚俗粗口',
+                    }.get(name)
+                    if _vocal_crack:
+                        somatic_lead.append(_vocal_crack)
             elif npc_st > 15 and (desire >= 50 or has_live_fl):
                 if public_crowded or priv_now != 'locked_private':
-                    somatic_lead.append('体内残欲暗涌未褪，身处外人视线或半公开场合只能强端体面、坐姿微绷藏住燥热破绽')
+                    somatic_lead.append('体内残欲暗涌未褪、腿心仍留温热潮意，身处外人视线或半公开场合只能暗并双腿强端体面藏住破绽')
                 else:
-                    somatic_lead.append('私下体内欲潮仍未散尽，微热气息与敏感反应一触即燃')
+                    somatic_lead.append('私下肌肤余热未散、敏感部位一触即烫')
             _wd_tr_wet = ic.collect_equipped_wardrobe_traits(state, name) if isinstance(state, dict) else set()
+            _att_st_wet = str((attire_map.get(name) or {}).get('state') or 'neat') if isinstance(attire_map.get(name), dict) else 'neat'
             if wet_val >= 80:
                 _wet_top = {
-                    '沈知韫': '躯体深处潮湿充盈、泛滥湿透，敏感度极高，向来克制端庄的她贴合时已彻底藏不住滑腻失守',
-                    '苏婉青': '丰沛体质下躯体深处潮湿充盈、泛滥湿透近乎溢流，稍一贴近便泛起细碎水泽轻颤',
-                    '徐念薇': '清冷外壳下躯体深处潮湿充盈、泛滥湿透，滚烫敏锐得一触即颤，越想装作镇定反差越锋利',
-                }.get(name, '躯体深处潮湿充盈、泛滥湿透，敏感度极高，贴合极易滑腻失守')
+                    '沈知韫': '腿心阴唇充血肿胀泛亮、小穴深处淫水泛滥湿透滑腻，端庄熟女外壳下贴合抽动极易带出清晰黏腻水声',
+                    '苏婉青': '丰沛体质下阴唇肿胀湿亮、小穴淫水泛滥近乎顺腿根淌出透明水光，稍一贴近揉顶便泛起黏腻水声与腿根轻颤',
+                    '徐念薇': '瓷白清冷外壳下腿心阴唇充血深红湿亮、极窄小穴淫水泛滥滚烫滑腻，稍一触碰便带出刺眼水光与剧烈颤栗',
+                }.get(name, '阴唇充血湿亮、小穴深处淫水泛滥滑腻，贴合抽动极易带出清晰黏腻水声')
                 if bool({'sheer', 'open_crotch'} & _wd_tr_wet):
-                    _wet_top += '，贴身薄纱/开档衣料微黏发凉、轮廓与湿意愈难遮掩'
+                    if scene_on or _att_st_wet != 'neat':
+                        _wet_top += '，贴身薄纱/开档布料被淫水浸得半透明黏贴皮肉，湿亮轮廓愈难遮掩'
+                    else:
+                        _wet_top += '，衣下贴身薄纱/开档布料被浸得湿黏发凉紧贴皮肉（仅当事人本人可感，外人不可见）'
                 if priv_now in ('open_public', 'semi_open', 'thin_wall'):
                     _wet_top += '，身处半公开或隔墙环境只能暗并腿根藏住细微黏腻水声'
                 somatic_lead.append(_wet_top + '（外衣水痕须严格按实际接触与遮挡书写，禁凭空写外衣水痕）')
             elif wet_val >= 50:
-                somatic_lead.append('私处已有细密湿润温热反应、明显泛水滑腻，敏感度显著抬升，稍深贴合便易起湿热反应（外衣水痕须严格按实际接触与遮挡书写）')
+                somatic_lead.append('腿心阴唇温热湿润、穴口已泛出明显滑腻透明水光，指探或进入时湿滑顺畅且敏感度大增（外衣水痕须严格按实际接触与遮挡书写）')
             elif (scene_on and wet_val >= 25) or wet_val >= 40:
-                somatic_lead.append('私处初生温热湿润反应，防线在滚烫感官下悄然松动（外衣水痕须严格按实际接触与遮挡书写，禁凭空写水痕）')
+                somatic_lead.append('腿心阴唇初生温热潮意与细微湿滑水光，穴口在滚烫刺激下开始软化松动（外衣水痕须严格按实际接触与遮挡书写，禁凭空写水痕）')
             if npc_st > 15 and (not is_preg_sc) and (not phys_masked_sc) and h_phase_sc:
                 if h_phase_sc == '排卵高欲期':
                     _cyc_line = {
@@ -2374,22 +2392,22 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
             if npc_st > 15 and cp_cnt >= 1 and (scene_on or h_phase_sc == '排卵高欲期'):
                 if cp_cnt >= 12:
                     _cp_anchor = {
-                        '沈知韫': '深渊种印烙进骨血：端庄外壳下深处已彻底习惯被滚烫填满的失重坠胀感，临界时身体会本能缠紧不肯放开',
-                        '苏婉青': '深渊种印烙进骨血：大嫂身段已养成隐秘承欢的渴填本能，越顾忌身份与名分深处越诚实发烫贴紧',
-                        '徐念薇': '深渊种印烙进骨血：清醒看着自己沦为只认你滚烫印记的共毁容器，越冷眼自厌越死死扣住不许抽身',
-                    }.get(name, '深渊种印烙进骨血：躯体深处已彻底习惯被滚烫填满的坠胀感，临界时本能缠紧承接')
+                        '沈知韫': '深渊种印烙进骨血：端庄外壳下小穴深处与子宫口已彻底记住滚烫精液灌满的坠胀热意，临界时穴肉会本能死死绞紧柱身不肯放开',
+                        '苏婉青': '深渊种印烙进骨血：丰腴小穴已养成渴求滚烫精液直灌深处的承欢本能，越顾忌大嫂名分穴肉越发烫发软贴紧',
+                        '徐念薇': '深渊种印烙进骨血：极窄冷白小穴已记住被你滚烫精液彻底灌满的灼烫印记，越清醒自厌临界时穴肉越死死绞住不许抽身',
+                    }.get(name, '深渊种印烙进骨血：小穴深处已彻底记住滚烫精液灌满的坠胀感，临界时穴肉本能绞紧承接')
                     somatic_lead.append(_cp_anchor)
                 elif cp_cnt >= 6:
                     _cp_mid = {
-                        '沈知韫': '躯体深处已熟悉滚烫充盈的失控滋味，遇敏感燥动或清洗后反倒暗生空虚潮热渴求',
-                        '苏婉青': '丰沛身段已熟记深处被滚烫灌满的温热坠胀，敏期燥动或刚净身后反而隐隐发空发烫',
-                        '徐念薇': '冷白躯壳下深处早已记住滚烫充盈的烙印，理智越想撇清，敏期与净身后的空虚燥热越尖锐',
-                    }.get(name, '躯体深处已熟悉滚烫充盈感，燥动或清洗后反倒暗生隐秘空虚渴求')
+                        '沈知韫': '小穴深处已熟悉被滚烫精液灌满的沉胀失控滋味，遇敏感燥动或清洗后反倒暗生空虚发痒潮热',
+                        '苏婉青': '湿软小穴已熟记被滚烫精液射满深处的温热坠胀，敏期或净身后反而隐隐发空泛水',
+                        '徐念薇': '窄紧小穴深处早已记住滚烫精液充盈的灼热烙印，理智越想撇清，净身后的空虚发烫越尖锐',
+                    }.get(name, '小穴深处已熟悉精液灌满的坠胀感，燥动或清洗后反倒暗生空虚发痒渴求')
                     somatic_lead.append(_cp_mid)
                 elif cp_cnt >= 3:
-                    somatic_lead.append('躯体深处已记住那股滚烫填满的坠胀余韵，再度深触时防线松动得比理智更快')
+                    somatic_lead.append('小穴深处已记住滚烫精液直灌的坠胀热意，再度顶入深处时穴肉软化贴合得比理智更快')
                 elif scene_on:
-                    somatic_lead.append('曾被破开深处的滚烫异物感仍留心悸余威，面对深入推进更易交织羞怯与慌乱')
+                    somatic_lead.append('曾被肉棒撑开顶进深处灌注的灼烫异物感仍留心悸余威，面对深入顶弄更易交织羞怯与腿根发颤')
         if relevant and (npc_st > 15 or (npc_st > 0 and ag_turns_sc > 0)):
             _targeted_bd = _detect_targeted_body_zones(text)
             if _targeted_bd:
@@ -3824,110 +3842,479 @@ _STOCKING_OUTFIT_RE = re.compile(r'丝袜|黑丝|肉丝|长筒袜|连裤袜')
 _HEROINE_SENSORY_LENSES = {
     '沈知韫': (
         {
-            'id': 'shen_upper',
-            'label': '领口与锁骨胸线',
-            'cliche_re': re.compile(r'锁骨|领口|胸口|胸线|肩颈'),
-            'forbid_nude': True,
-            'cue': '借她抬臂或低头时的真丝领口微敞，直白写出瓷白锁骨、随呼吸轻伏的熟龄胸线与颈侧冷感肉光',
-        },
-        {
-            'id': 'shen_waist_hip',
-            'label': '腰臀曲线与衣料紧绷',
-            'cliche_re': re.compile(r'腰臀|臀线|腰身|包臀|收腰|裙腰'),
-            'forbid_nude': True,
-            'cue': '借她俯身取物或转身停顿，直白写出衣料或系带勒紧的丰润腰臀曲线与布料贴合后的阻力弧度',
-        },
-        {
             'id': 'shen_legs_feet',
-            'label': '腿线与足踝',
+            'label': '黑丝长腿与高跟足弓',
+            'channel': 'fabric_silhouette',
             'cliche_re': re.compile(r'脚踝|足弓|鞋尖|高跟|黑丝|小腿|长腿'),
             'forbid_nude': True,
             'forbid_outfit_re': _HOME_LOUNGE_OUTFIT_RE,
             'require_outfit_re': _STOCKING_OUTFIT_RE,
-            'cue': '借她换姿交叠双腿的瞬间，写出丝袜绷紧修长腿线的细腻光泽与纤细脚踝微悬的熟女反差',
+            'cue': '借她换姿交叠双腿的瞬间，直白写出超薄黑丝在大腿根拉薄透出的粉白皮肉、紧绷修长小腿线条，以及细高跟微悬露出的纤细脚踝与白腻高足弓',
+        },
+        {
+            'id': 'shen_waist_hip',
+            'label': '熟妇丰满腰臀与衣料绷褶',
+            'channel': 'flesh_deform',
+            'cliche_re': re.compile(r'腰臀|臀线|臀肉|腰身|包臀|收腰|裙腰'),
+            'forbid_nude': True,
+            'cue': '借她落座压椅或俯身取物，直白写出高腰衣料或系带箍死细腰后突然撑开的极丰满圆润熟妇臀线、受压绷出的利落横褶与厚实肉感',
         },
         {
             'id': 'shen_back_nape',
-            'label': '后颈碎发与肩背疲态',
+            'label': '盘发碎缕与冷白后颈肩背',
+            'channel': 'flesh_deform',
             'cliche_re': re.compile(r'后颈|碎发|耳后|肩背|脊背'),
-            'cue': '借她侧身或卸防靠坐的间隙，写出乌发碎缕贴在冷白后颈与耳后的微凉肉感、以及略松垮的熟龄肩背',
+            'cue': '借她侧身或卸防靠坐的间隙，直白写出松挽乌发碎缕黏在冷白后颈与耳后细嫩皮肉上的熟女微汗与端庄外壳下略显松弛的肩背',
+        },
+        {
+            'id': 'shen_upper',
+            'label': '领口锁骨与熟龄上胸',
+            'channel': 'fabric_silhouette',
+            'cliche_re': re.compile(r'锁骨|领口|胸口|胸线|上胸|肩颈'),
+            'forbid_nude': True,
+            'cue': '借她抬臂或低头签字的瞬间，直白写出领口微敞显出的瓷白锁骨、熟龄微润上胸皮肉与修身衣料在肩颈处拉出的紧绷走势',
         },
         {
             'id': 'shen_scent_heat',
-            'label': '近距体香与微汗贴肤',
-            'cliche_re': re.compile(r'幽兰|纸墨|冷香|体温|热意|汗'),
-            'cue': '用非视觉近距细节破局：幽兰纸墨冷香里漫出熟女温热体息，近距肌肤透出细腻微汗与呼吸起伏',
+            'label': '幽兰冷香与熟女温热体息',
+            'channel': 'proximity_somatic',
+            'cliche_re': re.compile(r'幽兰|纸墨|冷香|体温|热意|微汗'),
+            'cue': '用非视觉近距细节破局：幽兰纸墨冷香里漫出熟女颈侧温热体息与细腻微汗，逼近瞬间呼吸热流擦过皮肤带来的压迫实感',
         },
     ),
     '苏婉青': (
         {
             'id': 'su_upper',
-            'label': '饱满胸乳与领口阴影',
-            'cliche_re': re.compile(r'胸乳|胸口|36D|领口|深沟|起伏'),
+            'label': '饱满双乳与领口深沟',
+            'channel': 'fabric_silhouette',
+            'cliche_re': re.compile(r'胸乳|乳肉|奶子|双乳|胸口|36D|领口|深沟|乳沟|乳尖'),
             'forbid_nude': True,
-            'cue': '借她倾身递物或轻喘停顿，直白写出衣料兜裹下沉甸饱满的胸乳弧度与领口随呼吸显露的雪白阴影',
+            'cue': '借她倾身递物或轻喘停顿，直白写出沉甸饱满的雪白奶子在衣料兜裹下挤出的深邃乳沟、领口塌空显露的大片厚实胸肉与薄衣隐约顶出的乳尖轮廓',
         },
         {
             'id': 'su_waist_hip',
-            'label': '柔腻腰窝与圆润臀腿',
-            'cliche_re': re.compile(r'腰窝|臀腿|腰身|裙摆|大腿|坐姿'),
+            'label': '细软腰窝与奶白圆润臀腿',
+            'channel': 'flesh_deform',
+            'cliche_re': re.compile(r'腰窝|臀腿|臀肉|腰身|裙摆|大腿|坐姿'),
             'forbid_nude': True,
-            'cue': '借她落座或挪步的力学挤压，直白写出细软腰窝、圆润饱满的臀腿轮廓与贴身衣料在大腿外侧绷出的曲线',
-        },
-        {
-            'id': 'su_legs_feet',
-            'label': '柔白小腿与足尖',
-            'cliche_re': re.compile(r'小腿|膝头|脚背|足尖|脚踝|赤足'),
-            'cue': '借她偏腿坐定或起身瞬间，写出圆润膝头、柔白匀称的小腿线条与脚背微微绷起时的娇怯弧度',
+            'cue': '借她落座或挪步的力学挤压，直白写出细软塌陷的腰窝、紧挨挤压在一起的奶白丰腴大腿软肉与贴身布料绷出的圆润少妇臀线',
         },
         {
             'id': 'su_face_lip',
             'label': '桃花眼水光与润唇香肩',
+            'channel': 'flesh_deform',
             'cliche_re': re.compile(r'桃花眼|水光|唇瓣|耳尖|香肩|低马尾'),
-            'cue': '聚焦近距神态与肉感：低马尾扫过柔白香肩，桃花眼尾泛起湿软水光，微张润唇里压着半声轻息',
+            'cue': '聚焦近距神态与肉感：低马尾扫过奶白圆润香肩，含春桃花眼尾泛起湿软水光，微张润唇里压着半声细喘',
         },
         {
             'id': 'su_scent_ring',
-            'label': '暖甜浴香与婚戒反差',
+            'label': '暖甜浴香与冰凉婚戒反差',
+            'channel': 'proximity_somatic',
             'cliche_re': re.compile(r'浴香|暖甜|婚戒|无名指|乳香|指腹'),
-            'cue': '用反差感官偷袭：暖甜浴香贴面漫开，无名指冰凉婚戒抵在软白肌肤或指尖上刺眼又亵渎',
+            'cue': '用偷情反差感官偷袭：暖甜浴香贴面漫开，无名指那枚冰凉婚戒死死抵在奶白皮肉或你滚烫指背上刺眼又亵渎',
+        },
+        {
+            'id': 'su_legs_feet',
+            'label': '柔白小腿与足背弧度',
+            'channel': 'fabric_silhouette',
+            'cliche_re': re.compile(r'小腿|膝头|脚背|足尖|脚踝|赤足'),
+            'cue': '借她偏腿坐定或起身瞬间，直白写出圆润白皙膝头、丰腴匀称的奶白小腿与脚背微绷时细嫩皮肉线条',
         },
     ),
     '徐念薇': (
         {
-            'id': 'wei_upper',
-            'label': '紧致胸线与锁骨窝',
-            'cliche_re': re.compile(r'锁骨|胸线|领口|天鹅颈|胸口'),
-            'forbid_nude': True,
-            'cue': '借她抬手拂发或微倾身体，直白写出薄衣贴肤勾勒的紧致胸线、纤巧锁骨窝与细长冷白颈项',
+            'id': 'wei_face_eyes',
+            'label': '绝世清冷神颜与浓睫薄唇',
+            'channel': 'flesh_deform',
+            'cliche_re': re.compile(r'瓜子脸|眉骨|眼尾|浓睫|黑眸|薄唇|唇瓣|神颜'),
+            'cue': '直怼绝美神颜特写：近乎透明的冷白瓜子脸、精致清冷眉骨与微垂浓睫黑眸安静逼视过来，微抿的淡粉薄唇在光下清艳得极具冲击力',
         },
         {
-            'id': 'wei_waist_back',
-            'label': '纤腰与蝴蝶骨背脊',
-            'cliche_re': re.compile(r'纤腰|蝴蝶骨|背脊|肩背|腰线|高挑'),
-            'cue': '借她伸手够物或侧身停顿，直白写出高挑清瘦身段里一握纤腰、紧绷显形的蝴蝶骨与冷白背脊弧线',
-        },
-        {
-            'id': 'wei_legs',
-            'label': '修长冷白腿线与脚踝',
-            'cliche_re': re.compile(r'长腿|腿线|小腿|脚踝|裙摆|开衩'),
-            'forbid_nude': True,
-            'cue': '借她落座收腿或迈步停顿，写出裙摆或裤脚交错下若隐若现的笔直冷白长腿与细瘦匀称的脚踝线条',
+            'id': 'wei_hand_wrist',
+            'label': '冷白修长美手、偏凉腕骨与薄茧',
+            'channel': 'flesh_deform',
+            'cliche_re': re.compile(r'腕骨|细腕|指节|十指|手指|淡青血管|薄茧'),
+            'cue': '聚焦画家美手与腕骨微距：骨节修长匀称的冷白十指隐约透出淡青色血管，右手食指侧带一点浅白薄茧，单手即可全圈的偏凉纤细腕骨在近距停顿微颤',
         },
         {
             'id': 'wei_blush_neck',
-            'label': '冷白染红与倔强下颌',
-            'cliche_re': re.compile(r'耳尖|耳垂|薄红|染红|浓睫|下唇|下颌'),
-            'cue': '抓紧冷白肌肤染红的刺眼反差：浓睫垂落间薄红从耳垂漫向颈侧，微抿下唇仍强撑清冷神色',
+            'label': '冷白宣纸肌染红与倔强颜控破防',
+            'channel': 'flesh_deform',
+            'cliche_re': re.compile(r'耳尖|耳垂|薄红|染红|颧骨|下唇|下颌'),
+            'cue': '抓紧冷白神颜染红的刺眼色差：一抹薄红从冷白耳垂迅速烧上眼尾与颧骨，淡粉下唇被牙齿轻咬泛白，清冷黑眸却偏不肯移开视线',
         },
         {
-            'id': 'wei_hand_scent',
-            'label': '冷白指节腕骨与皂香体温',
-            'cliche_re': re.compile(r'腕骨|指节|手指|松节油|皂香|薄茧'),
-            'cue': '用非视觉近距细节切入：清冽皂香里混出温热体温，冷白修长指节与偏凉腕骨在近距停顿微颤',
+            'id': 'wei_collar_sleeve',
+            'label': '素雅领口袖口衬冷白锁骨细腕',
+            'channel': 'fabric_silhouette',
+            'cliche_re': re.compile(r'锁骨|领口|袖口|蝴蝶骨|背脊|脖颈'),
+            'forbid_nude': True,
+            'cue': '借她抬手拢发或微倾身体，直白写出素雅衣领与袖口如何把冷白瓷质下颌、深凹锁骨、弯腰微显的尖削蝴蝶骨与纤细腕线衬得冷艳刺眼',
+        },
+        {
+            'id': 'wei_scent_touch',
+            'label': '清冽皂香与微凉指尖近距触感',
+            'channel': 'proximity_somatic',
+            'cliche_re': re.compile(r'皂香|体温|吐息|微凉|擦碰|指尖'),
+            'cue': '用非视觉近距细节切入：干净清冽的皂香混着温热轻吐息掠过，她偏凉的冷白修长指尖无意擦过你滚烫手背带来的温差悸动',
         },
     ),
 }
+
+_HEEL_OUTFIT_RE = re.compile(r'高跟|细跟|粗跟|单鞋|凉高跟|玛丽珍|漆皮')
+_INTIMATE_RELEASE_REQ_RE = re.compile(r'内射|外射|射精|射在|射进|射出来|射给她|射到|颜射|口爆|灌精|缴械')
+_INTIMATE_STAGE_S4_RE = re.compile(
+    r'抽插|深顶|猛顶|重重撞|猛操|狠操|高潮|绝顶|内射|外射|射精|射在|射进|颜射|口爆|'
+    r'顶撞(?:她|着她|花穴|小穴|深处|臀|腿心)|加速(?:抽插|顶弄|撞击|挺动|耸动|套弄)'
+)
+_INTIMATE_STAGE_S3_RE = re.compile(
+    r'挺入|顶进|插进|指探|指奸|阴唇|阴蒂|小穴|穴口|花穴|嫩穴|骚逼|口交|深喉|足交|乳交|套弄|肉棒|龟头|'
+    r'插入(?:小穴|穴口|花穴|嫩穴|深处|进去|体内)|掰开(?:臀|腿|双腿|大腿|阴唇|穴口|小穴)|'
+    r'(?:舔|吮)(?:舐|弄|吸)?(?:乳头|奶头|阴蒂|小穴|穴口|阴唇|脚背|足弓|肉棒|龟头)'
+)
+_INTIMATE_STAGE_S2_RE = re.compile(
+    r'脱衣|脱掉|褪下|褪去|赤裸|全裸|'
+    r'解开(?:衣扣|扣子|纽扣|衬衫|内衣|文胸|胸罩|裙|上衣|裤|腰带)|'
+    r'掀开(?:裙摆|衣摆|衬衫|睡裙|上衣|裙子|衣襟)|'
+    r'扯开(?:衣领|衬衫|丝袜|黑丝|内裤|底裤|裙|衣)|'
+    r'拉下(?:肩带|拉链|内裤|底裤|丝袜|裙|裤)|'
+    r'扒开(?:内裤|底裤|衣领|裙|丝袜)|'
+    r'露出(?:奶子|乳房|乳肉|乳头|胸|臀|屁股|阴唇|小穴|腿心)'
+)
+
+_INTIMATE_MICRO_LENSES = {
+    '沈知韫': {
+        'S1': (
+            {
+                'id': 'shen_i1_stocking',
+                'cliche_re': re.compile(r'黑丝|丝袜|勒痕|大腿根'),
+                'forbid_nude': True,
+                'forbid_outfit_re': _HOME_LOUNGE_OUTFIT_RE,
+                'require_outfit_re': _STOCKING_OUTFIT_RE,
+                'cue': '隔着超薄黑丝掌心死死攥住大腿根丰腴软肉，丝网绷到极限透出大片泛红粉白皮肉，修长腿线发颤',
+            },
+            {
+                'id': 'shen_i1_hip_cloth',
+                'cliche_re': re.compile(r'臀瓣|臀肉|腰臀|裙摆|裙腰|布料'),
+                'forbid_nude': True,
+                'cue': '隔着当下贴身下装一把掐陷进极丰满圆润的熟妇臀肉，五指压出深凹陷与布料紧绷褶皱',
+            },
+            {
+                'id': 'shen_i1_foot_heel',
+                'cliche_re': re.compile(r'足弓|脚踝|脚背|脚趾|高跟'),
+                'forbid_nude': True,
+                'forbid_outfit_re': _HOME_LOUNGE_OUTFIT_RE,
+                'require_outfit_re': _HEEL_OUTFIT_RE,
+                'cue': '单手托扣住白腻纤细脚踝褪下半只细高跟，拇指用力刮压滚烫发颤的高足弓，激得她圆润脚趾死死绷蜷',
+            },
+            {
+                'id': 'shen_i1_bare_arch',
+                'cliche_re': re.compile(r'足弓|脚踝|脚背|脚趾|后颈'),
+                'cue': '单手扣住她白腻纤细的脚踝贴肤刮揉滚烫发颤的高足弓，或捏住熟女泛汗后颈感受她强端威仪下的肩背轻颤',
+            },
+        ),
+        'S2': (
+            {
+                'id': 'shen_i2_strip_stocking',
+                'cliche_re': re.compile(r'臀瓣|屁股|黑丝|内裤|腿心'),
+                'forbid_nude': True,
+                'forbid_outfit_re': _HOME_LOUNGE_OUTFIT_RE,
+                'require_outfit_re': _STOCKING_OUTFIT_RE,
+                'cue': '褪下或扯开紧绷裙裤露出圆润厚实的白腻熟妇臀瓣，黑丝勒在大腿根压出一圈微鼓软肉，底裤裆部洇出大片深色湿痕',
+            },
+            {
+                'id': 'shen_i2_strip_chest',
+                'cliche_re': re.compile(r'奶子|乳房|乳头|粉褐|乳晕'),
+                'forbid_nude': True,
+                'cue': '敞开衣襟褪去束缚，浑圆紧实带自然坠感的熟龄奶子彻底露在光下，粉褐乳头充血硬挺，掌心攥捏陷出清晰红指印',
+            },
+            {
+                'id': 'shen_i2_nude_hip',
+                'cliche_re': re.compile(r'臀瓣|屁股|指印|腰胯|腿心'),
+                'cue': '双掌死死掐陷进赤裸圆厚的白腻熟妇臀瓣，五指按过处迅速炸开清晰红指印，饱满熟龄奶子与粉褐硬挺乳头随呼吸剧烈起伏',
+            },
+            {
+                'id': 'shen_i2_hair_neck',
+                'cliche_re': re.compile(r'乌发|散落|后颈|冷汗|耳后'),
+                'cue': '平日一丝不苟的乌发松散垂落黏在泛红出汗的冷白后颈，端庄女掌舵在赤裸暴露中紧绷肩背微颤、大腿根泛出湿亮热意',
+            },
+        ),
+        'S3': (
+            {
+                'id': 'shen_i3_core_entry',
+                'cliche_re': re.compile(r'穴口|阴唇|龟头|撑开|淫水'),
+                'cue': '掰开圆厚臀瓣露出肿胀泛红湿亮的阴唇与嫩红穴口，滚烫紫红龟头抵磨蹭开透明淫水，一寸寸撑开熟女紧致湿热穴肉缓慢没入',
+            },
+            {
+                'id': 'shen_i3_foot_stocking',
+                'cliche_re': re.compile(r'足弓|足交|黑丝|脚背'),
+                'forbid_outfit_re': _HOME_LOUNGE_OUTFIT_RE,
+                'require_outfit_re': _STOCKING_OUTFIT_RE,
+                'cue': '白腻高足弓与绷紧的黑丝脚背夹住滚烫粗硬肉棒缓慢上下搓磨，薄纱蹭过湿亮龟头激出压抑闷哼',
+            },
+            {
+                'id': 'shen_i3_foot_oral_bare',
+                'cliche_re': re.compile(r'足弓|足交|脚心|唇舌|含住'),
+                'cue': '白腻赤足的高足弓夹着滚烫肉棒缓慢搓磨，或熟女红唇微张含住湿亮龟头吞咽发出清晰水声',
+            },
+            {
+                'id': 'shen_i3_finger_core',
+                'cliche_re': re.compile(r'指探|手指|穴肉|绞紧|水声'),
+                'cue': '手指直接探进泥泞湿热的熟女小穴扣弄搅动，层层紧致软肉立刻像活物般绞紧指节并带出清晰黏腻水声',
+            },
+        ),
+        'S4': (
+            {
+                'id': 'shen_i4_thrust_hip',
+                'cliche_re': re.compile(r'抽插|拍打|肉浪|臀肉|啪啪'),
+                'cue': '掐紧她白腻丰满的熟妇腰臀大开大合重重抽插，囊袋狠狠拍在圆厚臀瓣上激起阵阵肉浪与清脆啪啪闷响，穴口被捣出白沫黏腻水声',
+            },
+            {
+                'id': 'shen_i4_deep_grip',
+                'cliche_re': re.compile(r'深顶|绞紧|子宫口|痉挛|小腹'),
+                'cue': '每次沉腰重重顶到底抵住深处软肉，她小腹剧烈抽紧、湿热穴肉高频痉挛绞吸柱身，白腻脚趾在床单上无力刮颤',
+            },
+            {
+                'id': 'shen_i4_sweat_climax',
+                'cliche_re': re.compile(r'汗湿|潮红|发抖|腰腹|高潮'),
+                'cue': '熟女胸口与腰腹烧出大片潮红汗光，浑圆奶子随剧烈撞击沉甸晃动、腿根失控发抖，高潮痉挛里死死扣住你腰背不肯放开',
+            },
+            {
+                'id': 'shen_i4_fluid_contrast',
+                'cliche_re': re.compile(r'精液|白浊|灌满|挂在|反差'),
+                'require_release': True,
+                'cue': '滚烫白浊精液灌满紧致深处或顺着红肿穴口挂在白腻大腿根上形成刺眼色差，端庄熟女浑身泛红汗湿仍沙哑扣住你不肯松手',
+            },
+        ),
+    },
+    '苏婉青': {
+        'S1': (
+            {
+                'id': 'su_i1_chest_cloth',
+                'cliche_re': re.compile(r'奶子|乳肉|深沟|乳尖|顶出'),
+                'forbid_nude': True,
+                'cue': '隔着轻薄衣料狠狠揉捏那对沉甸饱满的大奶，雪白厚实乳肉被挤得从领口溢出大半，硬挺乳尖隔布顶在掌心发烫',
+            },
+            {
+                'id': 'su_i1_ring_waist',
+                'cliche_re': re.compile(r'婚戒|无名指|腰窝|裙底'),
+                'cue': '一手掐进她软得惊人的细嫩腰窝把丰腴身段按进怀里，她无名指冰凉婚戒死死抵在你滚烫手背或胸口刺眼亵渎',
+            },
+            {
+                'id': 'su_i1_thigh_wet',
+                'cliche_re': re.compile(r'大腿|腿心|内裤|湿痕|顶蹭'),
+                'forbid_nude': True,
+                'cue': '膝盖硬顶进她丰腴奶白的大腿内侧隔衣重重磨蹭腿心，底裤裆部迅速洇开滚烫湿热濡意，激得圆润膝头紧夹发抖',
+            },
+            {
+                'id': 'su_i1_bare_plush',
+                'cliche_re': re.compile(r'奶子|腰窝|乳肉|腿根|发烫'),
+                'cue': '掌心直接托揉沉甸白软的大奶与细软腰窝，饱满软肉从指缝溢满，她桃花眼尾水光乱晃却贴得更紧',
+            },
+        ),
+        'S2': (
+            {
+                'id': 'su_i2_strip_bust',
+                'cliche_re': re.compile(r'奶子|大奶|乳浪|乳晕|浅粉'),
+                'forbid_nude': True,
+                'cue': '褪去薄衣与内衣，一对沉甸甸丰满大奶弹跳着晃出厚重白浪，五指抓揉时白软乳肉从指缝大片溢出，浅粉娇嫩乳晕与乳头充血硬挺',
+            },
+            {
+                'id': 'su_i2_hip_slap',
+                'cliche_re': re.compile(r'臀瓣|圆臀|红印|拍红|奶白'),
+                'cue': '掌心用力掐揉拍打肉厚弹手的奶白圆润臀瓣，瞬间炸出清晰鲜红掌印与晃动肉波，沉甸大奶跟着剧烈轻晃',
+            },
+            {
+                'id': 'su_i2_wet_labia',
+                'cliche_re': re.compile(r'阴阜|阴唇|淫水|腿根|水光'),
+                'cue': '丰满白嫩的阴阜与肿胀发亮的阴唇彻底展露，丰沛透明淫水顺着圆润大腿根内侧滑出反光水痕',
+            },
+        ),
+        'S3': (
+            {
+                'id': 'su_i3_core_entry',
+                'cliche_re': re.compile(r'穴口|龟头|淫水|进入|湿滑'),
+                'cue': '滚烫胀硬的龟头抵在泛滥滑腻的湿亮穴口上下重磨，激出大片黏腻淫水后沉腰撑开软嫩充血阴唇整根顶入湿热花穴',
+            },
+            {
+                'id': 'su_i3_paizuri_oral',
+                'cliche_re': re.compile(r'乳交|奶子|乳沟|含住|唇瓣'),
+                'cue': '用那对沉甸柔软的白腻大奶死死夹住滚烫肉棒沾满滑腻水光上下套弄，紫红龟头在雪白深沟顶端反复顶出蹭过润唇',
+            },
+            {
+                'id': 'su_i3_finger_flood',
+                'cliche_re': re.compile(r'手指|阴蒂|穴口|水声|流下'),
+                'cue': '指腹重重搓揉充血肿硬的阴蒂并探入泥泞小穴快速抠挖，泛滥淫水顺指缝咕啾直淌、彻底濡湿身下床单',
+            },
+        ),
+        'S4': (
+            {
+                'id': 'su_i4_bust_bounce',
+                'cliche_re': re.compile(r'奶子|晃动|肉浪|抽插|拍打'),
+                'cue': '大开大合重重抽插顶撞间，她胸前一对沉甸雪白大奶甩出剧烈肉浪、乳肉在掌心粗暴揉掐下变了形，浑身奶白皮肤烧成诱人粉红',
+            },
+            {
+                'id': 'su_i4_wet_sound',
+                'cliche_re': re.compile(r'水声|黏腻|淫水|痉挛|啪啪'),
+                'cue': '丰沛淫水被粗硬柱身捣成大片白沫，每记深顶都炸出清晰黏腻水声与臀肉拍打闷响，小穴死命绞紧痉挛潮涌',
+            },
+            {
+                'id': 'su_i4_ring_tremor',
+                'cliche_re': re.compile(r'婚戒|桃花眼|泪光|腿根|发抖'),
+                'cue': '她戴着冰凉婚戒的手死死抓皱床单或抵在你汗湿胸膛上，桃花眼尾挂满潮红泪光，圆润臀腿在连续深顶里剧烈痉挛发抖',
+            },
+            {
+                'id': 'su_i4_ring_cum',
+                'cliche_re': re.compile(r'婚戒|精液|白浊|奶子|腿心'),
+                'require_release': True,
+                'cue': '滚烫白浊精液灌满湿软深处或泼洒在雪白丰满大奶与戴着婚戒的手背上，她桃花眼尾挂泪湿软发抖彻底沉沦',
+            },
+        ),
+    },
+    '徐念薇': {
+        'S1': (
+            {
+                'id': 'wei_i1_wrist_face',
+                'cliche_re': re.compile(r'腕骨|手腕|十指|眼尾|黑眸'),
+                'cue': '单手彻底钳住她偏凉纤细的冷白腕骨按在墙面或床头，淡青血管微凸；近距直视她迅速烧红眼尾颧骨、死死瞪着你的绝美清冷神颜',
+            },
+            {
+                'id': 'wei_i1_lip_bite',
+                'cliche_re': re.compile(r'唇瓣|薄唇|咬肿|水光|齿痕'),
+                'cue': '捏住冷白下颌强行吻上她微抿的淡粉薄唇，齿关碾磨含吮直到唇瓣充血吻肿渗出湿亮水光，冷白耳垂烧得通红',
+            },
+            {
+                'id': 'wei_i1_canvas_mark',
+                'cliche_re': re.compile(r'锁骨|红痕|红印|冷白|指印'),
+                'cue': '指腹按揉瓷白锁骨与紧绷肩背，近乎透明的冷白宣纸肌瞬间炸开刺眼鲜红指印，她咬紧下唇肩背弓颤',
+            },
+        ),
+        'S2': (
+            {
+                'id': 'wei_i2_strip_canvas',
+                'cliche_re': re.compile(r'冷白|淡青血管|淡粉乳头|蝴蝶骨|红痕'),
+                'forbid_nude': True,
+                'cue': '掀褪素雅衣衫露出近乎透明的冷白躯壳，小巧挺翘乳房隐现淡青血管与淡粉硬挺乳头，掌心一握揉掐立刻在瓷白皮肉上炸开鲜红指印',
+            },
+            {
+                'id': 'wei_i2_nude_canvas',
+                'cliche_re': re.compile(r'冷白|淡青血管|淡粉乳头|蝴蝶骨|红印'),
+                'cue': '赤裸瓷白躯壳在光下白得近乎透明、皮下隐现淡青血管，一手全握揉掐娇挺乳房与淡粉硬挺乳头，指印落处立刻炸开刺眼鲜红',
+            },
+            {
+                'id': 'wei_i2_hand_grip',
+                'cliche_re': re.compile(r'十指|手指|薄茧|腕骨|床单'),
+                'cue': '她修长冷白的十指死死抓皱床单到骨节泛白，偏凉细腕被你牢牢压制，右手食指那点握笔薄茧擦过皮肤带来奇异微硬触感',
+            },
+            {
+                'id': 'wei_i2_face_tears',
+                'cliche_re': re.compile(r'眼尾|浓睫|颧骨|湿发|神颜'),
+                'cue': '凌乱黑发黏在烧红出汗的冷白瓜子脸上，浓密黑睫沾着细碎湿光却倔强睁眼直视你，清冷神颜被情欲玷污的反差触目惊心',
+            },
+        ),
+        'S3': (
+            {
+                'id': 'wei_i3_handjob',
+                'cliche_re': re.compile(r'手指|十指|薄茧|套弄|握住|肉棒'),
+                'cue': '扣着她修长冰凉的冷白美手握住滚烫紫红粗大肉棒缓慢套弄，食指侧那点微硬薄茧刮过敏感龟头冠沟，极致冷白细指与暗红粗硬形成强烈视觉冲击',
+            },
+            {
+                'id': 'wei_i3_tight_entry',
+                'cliche_re': re.compile(r'窄紧|穴口|龟头|撑开|腿根'),
+                'cue': '掰开瓷白修长双腿露出鲜红指印密布的腿根与湿亮窄小穴口，滚烫龟头艰难顶磨、一寸寸撑开极窄极紧的滚烫嫩肉缓慢挤入',
+            },
+            {
+                'id': 'wei_i3_lip_silk',
+                'cliche_re': re.compile(r'唇瓣|舌尖|银丝|水光|含住'),
+                'cue': '她被按着后颈用那张绝美清冷脸庞贴近，吻肿泛亮的淡粉薄唇微张被迫含吮或唇齿纠缠拉出细亮银丝，眼尾红得慑人',
+            },
+        ),
+        'S4': (
+            {
+                'id': 'wei_i4_face_breakdown',
+                'cliche_re': re.compile(r'神颜|眼尾|颧骨|浓睫|薄唇|沾污'),
+                'cue': '每次沉腰深顶都撞得她冷白瓜子脸失神仰起，浓睫湿乱、潮红烧透眼尾颧骨与脖颈，微张红肿薄唇压不住破碎抽气却仍死盯着你',
+            },
+            {
+                'id': 'wei_i4_hand_clench',
+                'cliche_re': re.compile(r'十指|腕骨|抠进|肩背|泛白'),
+                'cue': '剧烈抽插失控瞬间，她修长冷白的十指骨节泛白死死抠进你肩背皮肉或反扣你手腕不许抽离，窄紧穴肉死命痉挛绞吸柱身',
+            },
+            {
+                'id': 'wei_i4_canvas_spasm',
+                'cliche_re': re.compile(r'瓷白|蝴蝶骨|红痕|小腹|痉挛'),
+                'cue': '平坦冷白小腹在连续重顶下剧烈抽紧发抖，尖削蝴蝶骨与瓷白腰胯炸满鲜红指印，窄紧湿热的穴道高频绞缩几乎把柱身死死咬住',
+            },
+            {
+                'id': 'wei_i4_canvas_cum',
+                'cliche_re': re.compile(r'精液|白浊|冷白|脸颊|手指|色差'),
+                'require_release': True,
+                'cue': '滚烫白浊精液灌满极窄深处或挂在冷白修长手指、锁骨与绝美泛红脸颊上，像把高岭艺术品彻底拉入泥潭般色差刺眼',
+            },
+        ),
+    },
+}
+
+
+def _turn_has_visual_lens_coverage(turn, heroines, current_cast=()):
+    """Check whether a single turn already delivered rich visual/face/body/proximity lens prose for any target heroine."""
+    if not isinstance(turn, dict) or not heroines:
+        return False
+    na_blob = '\n'.join(
+        str(m.get('text') or '')
+        for m in (turn.get('messages') or ())
+        if isinstance(m, dict) and m.get('kind') in ('narration', 'action')
+    )
+    if not na_blob:
+        return False
+    for h in heroines:
+        cov = _heroine_visual_coverage([turn], h, current_cast=current_cast)
+        if (cov.get('has_body') or cov.get('has_face')) and cov.get('has_sensory'):
+            return True
+        for ln in _HEROINE_SENSORY_LENSES.get(h) or ():
+            if len(set(ln['cliche_re'].findall(na_blob))) >= 2:
+                return True
+    return False
+
+
+def _has_daily_undertow_window(state, focus_h, turns, *, current_cast=()):
+    """Detect natural high-tension state undertow for sparse non-checklist daily visual triggers."""
+    if not isinstance(state, dict) or not focus_h:
+        return False
+    intl = state.get('intimate') if isinstance(state.get('intimate'), dict) else {}
+    panel_map = _parse_panel_map(state.get('panels') or [])
+    st_row = panel_map.get(focus_h) or {}
+    desire = _parse_panel_int(st_row.get('欲望', '0'), 0)
+    tipsy_map = intl.get('tipsy_turns') if isinstance(intl.get('tipsy_turns'), dict) else {}
+    tipsy = _safe_int(tipsy_map.get(focus_h), 0)
+    ms_all = state.get('micro_states') if isinstance(state.get('micro_states'), dict) else {}
+    ms_slot = ms_all.get(focus_h) if isinstance(ms_all.get(focus_h), dict) else {}
+    has_confusion = bool(ms_slot.get('confusion_debt'))
+    eq_items = ic.get_heroine_equipped_wardrobe_items(state, focus_h)
+    has_concealed_bold = False
+    for e in eq_items:
+        if not isinstance(e, dict) or e.get('state') == 'removed':
+            continue
+        it = e.get('item') if isinstance(e.get('item'), dict) else {}
+        wm = it.get('wardrobe') if isinstance(it.get('wardrobe'), dict) else {}
+        fu = it.get('followup') if isinstance(it.get('followup'), dict) else {}
+        rev = fu.get('reveal') if isinstance(fu.get('reveal'), dict) else {}
+        # Never leak concealed/under items into protagonist-gaze triggers until protagonist actually knows worn
+        if (
+            (wm.get('layer') == 'under' or wm.get('concealable'))
+            and _safe_int(wm.get('boldness'), 1) >= 2
+            and bool(rev.get('protagonist_knows_worn'))
+        ):
+            has_concealed_bold = True
+            break
+    if not (desire >= 45 or tipsy > 0 or has_confusion or has_concealed_bold):
+        return False
+    # Require the last 2 turns to be visually quiet so undertow never spams back-to-back
+    cast_for_cov = current_cast or (focus_h,)
+    for t in (turns[-2:] if turns else ()):
+        if _turn_has_visual_lens_coverage(t, (focus_h,), current_cast=cast_for_cov):
+            return False
+    return True
 
 
 def _build_body_lens_cue(
@@ -3935,7 +4322,7 @@ def _build_body_lens_cue(
     visible_heroines, scene_turns=1, blocked_heroines=(),
     intimate_active=False, contact_stopped_now=False, clock=None,
 ):
-    """Paced (balanced, non-spammy) Zone 2 sensory body-lens director with 3-turn anti-repetition & attire filter."""
+    """Sparse opportunity-gated Zone 2 sensory lens director with fatigue cooldown, channel rotation & wardrobe physics."""
     if intimate_active or contact_stopped_now or not visible_heroines:
         return ''
     blocked = set(blocked_heroines or ())
@@ -3943,19 +4330,17 @@ def _build_body_lens_cue(
     if not eligible:
         return ''
 
-    scene_turns = max(1, int(scene_turns or 1))
+    scene_turns = max(1, _safe_int(scene_turns, 1))
     sel_txt = str((selected or {}).get('text') or '') if isinstance(selected, dict) else ''
     in_blob = f'{text or ""} {sel_txt}'.strip()
     is_rhythm_turn = (scene_turns >= 4 and (scene_turns - 1) % 3 == 0)
     is_kinetic_turn = (scene_turns >= 3 and _has_affirmative_match(_BODY_LENS_KINETIC_RE, in_blob))
-    if not (is_rhythm_turn or is_kinetic_turn):
-        return ''
 
     named_in_input = [
         h for h in eligible
         if any(tok in in_blob for tok in dict(_HEROINE_VISUAL_ALIASES).get(h, (h,)))
     ]
-    day_now = int(((clock or {}).get('day') if isinstance(clock, dict) else 1) or 1)
+    day_now = max(1, _safe_int((clock or {}).get('day') if isinstance(clock, dict) else 1, 1))
     if len(named_in_input) == 1:
         focus_h = named_in_input[0]
     elif len(eligible) == 1:
@@ -3964,19 +4349,24 @@ def _build_body_lens_cue(
         focus_h = eligible[(day_now + scene_turns) % len(eligible)]
 
     turns = _dedupe_turns_for_visual(history)
-    last_turn = turns[-1] if turns else None
-    if last_turn:
-        # Avoid back-to-back body cue fatigue (both kinetic and rhythm turns) when the preceding turn already had rich body prose
-        last_cov = _heroine_visual_coverage([last_turn], focus_h, current_cast=cast)
-        if last_cov.get('has_body') and last_cov.get('has_sensory'):
-            return ''
+    is_undertow_turn = (scene_turns >= 3 and _has_daily_undertow_window(state, focus_h, turns, current_cast=cast))
+    if not (is_rhythm_turn or is_kinetic_turn or is_undertow_turn):
+        return ''
 
-    # Resolve observable outfit only (avoid matching concealed underwear in summary_line)
+    last_turn = turns[-1] if turns else None
+    if last_turn and _turn_has_visual_lens_coverage(last_turn, eligible, current_cast=cast):
+        return ''
+
+    # Resolve observable outfit & wardrobe visual_physics (avoid matching concealed underwear in summary_line)
     outfit_blob = ''
     att_state = 'neat'
+    att_row = {}
+    loc_now = str((state or {}).get('location') or '') if isinstance(state, dict) else ''
+    res_out = None
     try:
-        loc_now = str((state or {}).get('location') or '')
-        att_row = (((state or {}).get('intimate') or {}).get('attire') or {}).get(focus_h) or {}
+        intl_bl = (state or {}).get('intimate') if isinstance((state or {}).get('intimate'), dict) else {}
+        att_map_bl = intl_bl.get('attire') if isinstance(intl_bl.get('attire'), dict) else {}
+        att_row = att_map_bl.get(focus_h) if isinstance(att_map_bl.get(focus_h), dict) else {}
         att_state = str(att_row.get('state') or 'neat')
         res_out = save_store.resolve_heroine_active_outfit(
             state or {}, focus_h, root=root, location=loc_now, clock=clock,
@@ -3984,6 +4374,7 @@ def _build_body_lens_cue(
         outfit_blob = f"{att_row.get('outfit') or ''} {(res_out or {}).get('observable_summary') or ''}"
     except Exception:
         outfit_blob = ''
+        res_out = None
 
     lenses = list(_HEROINE_SENSORY_LENSES[focus_h])
     compat = []
@@ -4006,23 +4397,204 @@ def _build_body_lens_cue(
         for m in (t.get('messages') or ())
         if isinstance(m, dict) and m.get('kind') in ('narration', 'action')
     )
+    prev_blob = '\n'.join(
+        str(m.get('text') or '')
+        for t in turns[-2:]
+        for m in (t.get('messages') or ())
+        if isinstance(m, dict) and m.get('kind') in ('narration', 'action')
+    )
+    used_prev_channels = {
+        ln.get('channel')
+        for ln in lenses
+        if prev_blob and ln.get('channel') and ln['cliche_re'].search(prev_blob)
+    }
     hit_counts = {}
     for ln in compat:
         hit_counts[ln['id']] = len(ln['cliche_re'].findall(recent_blob)) if recent_blob else 0
     min_hits = min(hit_counts.values())
     fresh_pool = [ln for ln in compat if hit_counts[ln['id']] == min_hits]
-    picked = fresh_pool[(day_now * 7 + scene_turns) % len(fresh_pool)]
+    diff_chan_pool = [ln for ln in fresh_pool if ln.get('channel') not in used_prev_channels]
+    pick_pool = diff_chan_pool or fresh_pool
+    picked = pick_pool[(day_now * 7 + scene_turns) % len(pick_pool)]
+
+    cue_body = picked['cue']
+    if (
+        picked.get('channel') == 'fabric_silhouette'
+        and att_state == 'neat'
+        and isinstance(res_out, dict)
+        and not res_out.get('has_custom_equipped')
+    ):
+        eff_att = save_store.effective_attire_outfit(att_row, res_out.get('context_kind'), loc_now, clock)
+        if eff_att == 'default':
+            vp = str(((res_out.get('base_set') or {}).get('visual_physics')) or '').strip()
+            if vp:
+                cue_body = f"{cue_body}（贴合当前着装物理：{vp}）"
 
     overused = [ln['label'] for ln in lenses if recent_blob and len(ln['cliche_re'].findall(recent_blob)) >= 2 and ln['id'] != picked['id']]
     avoid_note = f"（近幕已多次写{'/'.join(overused[:2])}，本拍换切面勿复读）" if overused else ''
     return (
-        f"【镜头切面·{focus_h}】{picked['cue']}；顺势写出你视线一顿后的空气微紧与她的无意识或察觉微反应，点到即止不列清单{avoid_note}。"
+        f"【镜头切面·{focus_h}】{cue_body}；"
+        f"若本拍动作顺势带到则一笔直白写透形态受力或色差不打码，并顺势写出你视线定住后的生理本能反应与她的微反应；"
+        f"无自然空当直接跳过推进对话，勿硬凑、勿列清单{avoid_note}。"
+    )
+
+
+def _build_intimate_lens_cue(
+    root, state, cast, text, selected, history, *,
+    heroines_here, scene_turns=1, intimate_active=False,
+    contact_stopped_now=False, clock=None, is_single=False,
+    operation_context=None, resolved_op=None, landed_arrivals=(),
+):
+    """4-stage attire-aware explicit micro-lens director for active intimate scenes (Zone 2 `intimate_lens_cue`)."""
+    if not intimate_active or contact_stopped_now or not heroines_here:
+        return ''
+    st = state if isinstance(state, dict) else {}
+    intl = st.get('intimate') if isinstance(st.get('intimate'), dict) else {}
+    op_code = ''
+    if isinstance(resolved_op, dict):
+        op_code = str(resolved_op.get('code') or '')
+    elif isinstance(operation_context, dict) and isinstance(operation_context.get('detail'), dict):
+        op_code = str(operation_context['detail'].get('kind') or '')
+    if op_code == 'inspect_deployed':
+        return ''
+    room_confirmed = bool(intl.get('room_confirmed'))
+    if op_code == 'move_player' and not room_confirmed:
+        return ''
+
+    sel_txt = str((selected or {}).get('text') or '') if isinstance(selected, dict) else ''
+    in_blob = f'{text or ""} {sel_txt}'.strip()
+    if _VISUAL_URGENT_OR_REMOTE_RE.search(in_blob) or _VISUAL_REFUSAL_OR_DISCOMFORT_RE.search(in_blob):
+        return ''
+
+    remote_set = set(st.get('remote_vitals_targets') or ()) if isinstance(st.get('remote_vitals_targets'), (list, tuple, set)) else set()
+    present_raw = [h for h in (intl.get('present_actors') or ()) if h in save_store.HEROINES]
+    landed_set = set(landed_arrivals or ())
+    if not room_confirmed and not present_raw and not landed_set and not bool(st.get('prologue_active')):
+        return ''
+
+    turns = _dedupe_turns_for_visual(history)
+    last_turn = turns[-1] if turns else None
+    if last_turn and not landed_set and _last_turn_is_remote_phone(last_turn):
+        return ''
+
+    eligible = [h for h in heroines_here if h in _INTIMATE_MICRO_LENSES and h not in remote_set]
+    if not eligible:
+        return ''
+
+    day_now = max(1, _safe_int((clock or {}).get('day') if isinstance(clock, dict) else 1, 1))
+    scene_turns = max(1, _safe_int(scene_turns, 1))
+    named_in_input = [
+        h for h in eligible
+        if any(tok in in_blob for tok in dict(_HEROINE_VISUAL_ALIASES).get(h, (h,)))
+    ]
+    if len(named_in_input) == 1:
+        focus_h = named_in_input[0]
+    elif len(eligible) == 1:
+        focus_h = eligible[0]
+    else:
+        focus_h = eligible[(day_now + scene_turns) % len(eligible)]
+
+    panel_map = _parse_panel_map(st.get('panels') or [])
+    p_row = panel_map.get(focus_h) or {}
+    orgasm = _parse_panel_int(p_row.get('高潮', '0'), 0)
+    npc_st = _parse_panel_int(p_row.get('体力', '100'), 100)
+    if npc_st <= 15:
+        return ''
+    tipsy_map = intl.get('tipsy_turns') if isinstance(intl.get('tipsy_turns'), dict) else {}
+    tipsy_t = max(0, _safe_int(tipsy_map.get(focus_h), 0))
+    if tipsy_t > 0:
+        buffs_all = st.get('buffs') if isinstance(st.get('buffs'), dict) else {}
+        actor_b = (buffs_all.get('actors') or {}).get(focus_h) if isinstance(buffs_all.get('actors'), dict) else []
+        if ic.is_heavy_drunk(st, focus_h, cur_sta=npc_st, actor_buffs=actor_b or [], tipsy_turns=tipsy_t):
+            return ''
+
+    att_map = intl.get('attire') if isinstance(intl.get('attire'), dict) else {}
+    att_row = att_map.get(focus_h) if isinstance(att_map.get(focus_h), dict) else {}
+    att_state = str(att_row.get('state') or 'neat')
+    wet_map = intl.get('wetness') if isinstance(intl.get('wetness'), dict) else {}
+    wet_val = _safe_int(wet_map.get(focus_h), 0)
+    raw_held = intl.get('climax_held_targets')
+    climax_held = set(raw_held) if isinstance(raw_held, (list, tuple, set)) else set()
+    hp = intl.get('host_phys') if isinstance(intl.get('host_phys'), dict) else {}
+    h_ref = _safe_int(hp.get('refractory'), 0)
+    sess_rel = _safe_int(hp.get('session_releases'), 0)
+
+    want_release_now = _has_affirmative_match(_INTIMATE_RELEASE_REQ_RE, in_blob) and (focus_h not in climax_held)
+    aff_s4 = _has_affirmative_match(_INTIMATE_STAGE_S4_RE, in_blob)
+    aff_s3 = _has_affirmative_match(_INTIMATE_STAGE_S3_RE, in_blob)
+    aff_s2 = _has_affirmative_match(_INTIMATE_STAGE_S2_RE, in_blob)
+
+    # Suppress explicit climax/thrust lenses during post-release refractory/tidied aftercare unless affirmatively re-initiating
+    if (h_ref > 0 or (sess_rel >= 1 and att_state == 'neat')) and not (aff_s4 or aff_s3 or aff_s2):
+        return ''
+
+    if orgasm >= 70 or focus_h in climax_held or aff_s4:
+        stage_key, stage_label = 'S4', '深度抽插与高潮释放'
+    elif aff_s3 or (wet_val >= 50 and att_state in ('half_undressed', 'nude')):
+        stage_key, stage_label = 'S3', '器官直触与进入磨合'
+    elif att_state in ('half_undressed', 'nude') or aff_s2:
+        stage_key, stage_label = 'S2', '剥衣露肉与躯体显影'
+    else:
+        stage_key, stage_label = 'S1', '隔衣挑逗与边界撕裂'
+
+    outfit_blob = ''
+    try:
+        loc_now = str(st.get('location') or '')
+        res_out = save_store.resolve_heroine_active_outfit(
+            st, focus_h, root=root, location=loc_now, clock=clock,
+        )
+        outfit_blob = f"{att_row.get('outfit') or ''} {(res_out or {}).get('observable_summary') or ''}"
+    except Exception:
+        outfit_blob = str(att_row.get('outfit') or '')
+
+    stage_pool = list(_INTIMATE_MICRO_LENSES[focus_h][stage_key])
+    compat = []
+    for item in stage_pool:
+        if item.get('require_release') and not want_release_now:
+            continue
+        if att_state == 'nude' and item.get('forbid_nude'):
+            continue
+        forb = item.get('forbid_outfit_re')
+        if forb and (att_state in ('nude', 'half_undressed') or (outfit_blob and forb.search(outfit_blob))):
+            continue
+        req = item.get('require_outfit_re')
+        if req and not (outfit_blob and req.search(outfit_blob)):
+            continue
+        compat.append(item)
+    if not compat:
+        compat = [
+            item for item in stage_pool
+            if (not item.get('require_release') or want_release_now)
+            and not (att_state == 'nude' and item.get('forbid_nude'))
+        ] or [item for item in stage_pool if not item.get('require_release')] or stage_pool
+
+    recent_blob = '\n'.join(
+        str(m.get('text') or '')
+        for t in turns[-3:]
+        for m in (t.get('messages') or ())
+        if isinstance(m, dict) and m.get('kind') in ('narration', 'action')
+    )
+    if want_release_now:
+        rel_items = [item for item in compat if item.get('require_release')]
+        if rel_items:
+            compat = rel_items
+    counts = {item['id']: (len(item['cliche_re'].findall(recent_blob)) if recent_blob else 0) for item in compat}
+    min_c = min(counts.values())
+    fresh = [item for item in compat if counts[item['id']] == min_c]
+    picked = fresh[(day_now * 5 + scene_turns) % len(fresh)]
+    avoid_note = '（避开近幕已写切面，换新解剖与物理角度）' if recent_blob and any(v >= 2 for k, v in counts.items() if k != picked['id']) else ''
+    vis_tag = 'narration/action' if is_single else '[N]/[A]'
+    dlg_tag = 'dialogue' if is_single else '[D:]'
+    return (
+        f"【亲密微距镜头·{focus_h}·{stage_label}】{picked['cue']}；"
+        f"{vis_tag}直白写透部位形态、受力形变、色差与水声，{dlg_tag}守住{focus_h}当下压抑失控骨相{avoid_note}。"
     )
 
 
 def analyze_recent_prose_rhythm(
     history, *, current_cast=(), intimate_active=False,
     visible_heroines=None, contact_stopped=False, has_specific_visual_cue=False,
+    is_single=False,
 ):
     """Zero-latency Python stylometry radar across recent committed turns (placed in Zone 2 delta)."""
     if not isinstance(history, (list, tuple)) or not history:
@@ -4210,7 +4782,7 @@ def analyze_recent_prose_rhythm(
                 repeated_motifs.append(label)
         if repeated_motifs:
             parts.append(
-                f'近几幕反复写了[{" / ".join(repeated_motifs[:2])}]，换个还没写过的手势、语气或眼神，没变化就接着办事。'
+                f'近几幕反复写了[{" / ".join(repeated_motifs[:2])}]，换未写过的受力形变、衣料张力、近距温湿细节，或无自然契机时直接推进对话动作。'
             )
         elif (
             not intimate_active
@@ -4299,6 +4871,9 @@ def analyze_recent_prose_rhythm(
             ('指尖微颤', re.compile(r'指尖(?:微颤|发颤|轻颤|一颤)')),
             ('喉间溢出一声', re.compile(r'喉间(?:溢出|漏出|挤出)一声')),
             ('理智崩塌/断弦', re.compile(r'理智(?:崩塌|碎裂|断弦|彻底溃散)')),
+            ('呼吸一滞/骤停', re.compile(r'呼吸(?:猛地)?(?:一滞|骤停|一紧)')),
+            ('潮红蔓延', re.compile(r'潮红(?:迅速)?蔓延|泛起一片潮红')),
+            ('软成一滩', re.compile(r'软成一滩|浑身无力瘫软')),
         )
         repeated_bed_cliches = []
         for label, rx in _intimate_cliche_clusters:
@@ -4312,7 +4887,42 @@ def analyze_recent_prose_rhythm(
             ):
                 repeated_bed_cliches.append(label)
         if len(repeated_bed_cliches) >= 2:
-            parts.append('近两幕重复了' + '、'.join(repeated_bed_cliches) + '。根据眼前动作重新观察，允许一处感受自然延续。')
+            parts.append(
+                '近两幕重复了' + '、'.join(repeated_bed_cliches[:3]) +
+                '，本幕请切换至具体身体部位形态、受力挤压形变、皮肤红印色差或水声触感。'
+            )
+
+    # 15. AI literary-euphemism / masking radar (pulls prose back to concrete visceral physicality)
+    if not contact_stopped:
+        _euphemism_pat = (
+            r'曼妙(?:的)?(?:身姿|曲线|身材|胴体)|身姿曼妙|傲人(?:的)?(?:双峰|曲线|上围)|'
+            r'滚烫(?:的)?浪潮|欲海|灵魂交融|春光乍泄|不可言说(?:之处|的地方)|'
+            r'理智(?:的)?(?:彻底)?(?:崩塌|断弦|溃散|防线瓦解)|极致(?:的)?(?:欢愉|快感)'
+            + (r'|水乳交融' if intimate_active else '')
+        )
+        _euphemism_slop_re = re.compile(_euphemism_pat)
+        euph_hits = []
+        euph_total = 0
+        for turn in last2:
+            na_blob_e = '\n'.join(
+                str(m.get('text') or '')
+                for m in (turn.get('messages') or ())
+                if isinstance(m, dict) and m.get('kind') in ('narration', 'action')
+            )
+            for em in _euphemism_slop_re.findall(na_blob_e):
+                euph_total += 1
+                if em not in euph_hits:
+                    euph_hits.append(em)
+        if (intimate_active and euph_total >= 1) or (not intimate_active and euph_total >= 2):
+            vis_tag_r = '旁白与动作' if is_single else '[N]/[A]'
+            if intimate_active:
+                parts.append(
+                    f'近幕出现抽象文艺打码词[{"/".join(euph_hits[:3])}]，本幕{vis_tag_r}严禁比喻概括，直接写出具体身体部位、受力形变、皮肤色泽变化与真实物理动作触感。'
+                )
+            else:
+                parts.append(
+                    f'近幕出现抽象文艺打码词[{"/".join(euph_hits[:3])}]，本幕{vis_tag_r}严禁比喻概括，遇动作或近身契机时直接写出具体部位、受力形变或色泽实感，无契机干脆推进对话。'
+                )
 
     return ' '.join(parts)
 
@@ -4331,7 +4941,7 @@ _PROTAGONIST_WOUND_MOTIF_RE = re.compile(
 _MOTHER_OBSESSION_MOTIF_RE = _PROTAGONIST_WOUND_MOTIF_RE
 
 _WOUND_SELF_DISMISS_RE = re.compile(r'(?:早就)?不在乎|早已放下|放下|不再执着|算了|何必再提')
-_TRIGGER_NEGATION_PREFIX_RE = re.compile(r'(?:别提|少提|没提|不用|不必|不要|别再|别|不是|不再|无须)\s*[^，。！？；\n]{0,4}$')
+_TRIGGER_NEGATION_PREFIX_RE = re.compile(r'(?:别提|少提|没提|不用|不必|不要|别再|先别|停止|还没|尚未|不可|切忌|别|不是|不再|没有|没|未|无须)\s*[^，。！？；\n]{0,4}$')
 
 _HIGH_DEPRAVITY_DUAL_MASK_LOCKS = {
     '沈知韫': (
@@ -5490,22 +6100,37 @@ def build_user_delta(root, state, projection, history, new_history_only, text, s
                 if not _res_fs:
                     continue
                 _att_h_fs = _attire_map_fs.get(_h) if isinstance(_attire_map_fs.get(_h), dict) else {}
+                _att_st_fs = str(_att_h_fs.get('state') or 'neat')
+                if _att_st_fs in ('nude', 'half_undressed'):
+                    continue
                 _eff_att_fs = save_store.effective_attire_outfit(_att_h_fs, _res_fs['context_kind'], location, clock)
                 if _eff_att_fs != 'default':
                     continue
+                _custom_slots_fs = set(_res_fs.get('custom_slots') or ())
                 if _res_fs.get('auto_gifted_name'):
                     _first_sight_bits.append(f"{_h}今日穿着你送的「{save_store.strip_wardrobe_channel_tag(_res_fs['auto_gifted_name'])}」")
                     _first_sight_heroines.add(_h)
-                elif _daily_rot_sc and _res_fs.get('is_first_sight') and not (_res_fs.get('context_kind') == 'outer' and str(_res_fs['base_set'].get('id') or '').endswith('_01')):
+                elif (
+                    _daily_rot_sc
+                    and ('outer' not in _custom_slots_fs)
+                    and _res_fs.get('is_first_sight')
+                    and not (_res_fs.get('context_kind') == 'outer' and str(_res_fs['base_set'].get('id') or '').endswith('_01'))
+                ):
                     _prior_ann = str(((_daily_map_fs.get(_h) or {}) if isinstance(_daily_map_fs.get(_h), dict) else {}).get('announced_key') or '').strip()
                     _verb_fs = '今日常服换为' if _prior_ann else '当前穿着'
-                    _first_sight_bits.append(f"{_h}{_verb_fs}「{_res_fs['base_set'].get('name', '')}」")
+                    _vp_fs = (
+                        ''
+                        if (_res_fs.get('has_custom_equipped') or bool({'outer', 'legs', 'feet'} & _custom_slots_fs))
+                        else str(((_res_fs.get('base_set') or {}).get('visual_physics')) or '').strip()
+                    )
+                    _vp_tail = f'（物理显形：{_vp_fs}）' if _vp_fs else ''
+                    _first_sight_bits.append(f"{_h}{_verb_fs}「{_res_fs['base_set'].get('name', '')}」{_vp_tail}")
                     _first_sight_heroines.add(_h)
             if _first_sight_bits:
                 delta['daily_outfit_first_sight'] = (
                     '【衣着初见】'
                     + '；'.join(_first_sight_bits[:2])
-                    + '。顺着动作轻带一笔衣料或轮廓，严禁开场逐件列清单。'
+                    + '。顺着动作直白带出衣料受力与可见轮廓，严禁开场逐件列清单。'
                 )
             _wf_ctx = ic.build_zone2_wardrobe_followup(
                 state, _heroines_here,
@@ -5543,6 +6168,7 @@ def build_user_delta(root, state, projection, history, new_history_only, text, s
         blocked_heroines=_blocked_for_visual,
     )
     _bl_cue = ''
+    _il_cue = ''
     if _vf_cue:
         delta['visual_focus_cue'] = _vf_cue
         if _fs_txt and f'{_vf_heroine}当前穿着' in _fs_txt and '；' not in _fs_txt:
@@ -5559,13 +6185,30 @@ def build_user_delta(root, state, projection, history, new_history_only, text, s
         )
         if _bl_cue:
             delta['body_lens_cue'] = _bl_cue
+    if intimate_active_now and not _contact_stopped_now:
+        _intl_heroines_lens = [c for c in save_store.room_actors(intl_now, cast) if c in save_store.HEROINES]
+        _il_cue = _build_intimate_lens_cue(
+            root, state, cast, text, selected, rhythm_hist,
+            heroines_here=_intl_heroines_lens,
+            scene_turns=scene_turns,
+            intimate_active=intimate_active_now,
+            contact_stopped_now=_contact_stopped_now,
+            clock=clock,
+            is_single=is_single,
+            operation_context=operation_context,
+            resolved_op=resolved_op,
+            landed_arrivals=[e['who'] for e in _arr_now],
+        )
+        if _il_cue:
+            delta['intimate_lens_cue'] = _il_cue
     prose_hint = analyze_recent_prose_rhythm(
         analysis_hist,
         current_cast=cast,
         intimate_active=intimate_active_now,
         visible_heroines=_visible_for_cue,
         contact_stopped=_contact_stopped_now,
-        has_specific_visual_cue=bool(_vf_cue or _bl_cue or delta.get('wardrobe_followup')),
+        has_specific_visual_cue=bool(_vf_cue or _bl_cue or _il_cue or delta.get('wardrobe_followup')),
+        is_single=is_single,
     )
     if prose_hint:
         delta['fresh_detail_hint'] = prose_hint
@@ -5934,10 +6577,10 @@ def build_user_delta(root, state, projection, history, new_history_only, text, s
                 'limits': projection.get('limits'),
             }
         delta['acting_anchor'] = (
-            '紧扣玩家本轮行动演进，亲密dialogue须边喘边说（按L1压抑漏气→L2边喘边说→L3娇喘破碎递进，守住三人底色防木偶化）；'
+            '紧扣玩家本轮行动演进，narration/action直白写透肉体受力与过程禁打码，亲密dialogue须边喘边说（L1→L2→L3递进，守住三人底色防木偶化）；'
             'decision选项直白写清具体动作（禁咨询室式礼貌征询），来电/入室或玩家叫停即收束，不代决定释放方式。'
             if intimate_active_now else
-            '紧扣玩家本轮行动演进，人物严守知情范围与性格防线，外在体面与心底暗涌分明呈现。'
+            '紧扣玩家本轮行动演进，人物严守知情范围与性格防线，外在体面与心底暗涌分明呈现；narration/action遇动作或近身契机直白写实，无契机干脆推进对话。'
         )
 
     elif mode == 'dual_stream_v2':
@@ -5945,10 +6588,10 @@ def build_user_delta(root, state, projection, history, new_history_only, text, s
         lateral_hint = '同桌各有手头的事，可彼此交流或继续忙。' if len(cast) > 1 else ''
         multi_hint = ''
         acting_anchor = (
-            '紧扣玩家本轮行动演进，亲密[D:]须边喘边说（将换气与颤音揉进台词，按L1压抑漏气→L2边喘边说→L3娇喘破碎递进，守住三人底色防木偶化）；'
+            '紧扣玩家本轮行动演进，[N]/[A]直白写透肉体受力与过程禁打码，亲密[D:]须边喘边说（L1→L2→L3递进，守住三人底色防木偶化）；'
             '来电/入室或玩家叫停即收束，不擅自替玩家决定释放方式。'
             if intimate_active_now else
-            '紧扣玩家本轮行动演进，人物严守各自知情范围与性格防线，外在体面与心底暗涌分明呈现。'
+            '紧扣玩家本轮行动演进，人物严守各自知情范围与性格防线，外在体面与心底暗涌分明呈现；[N]/[A]遇动作或近身契机直白写实，无契机干脆推进对话。'
         )
         if intimate_active_now:
             hp_now_d = intl_now.get('host_phys') if isinstance(intl_now.get('host_phys'), dict) else {}
@@ -6018,7 +6661,9 @@ def build_user_delta(root, state, projection, history, new_history_only, text, s
                 protag_cue = '允≤5句贴合原意的自然口语[D:徐志北](零标签)及全幕[A:徐志北]连带动作/生理悸动/1～2条[T:徐志北]；'
             else:
                 protag_cue = '不输出[D:徐志北]，全程以[A:徐志北]/[N]呈现连带动作、生理悸动与1～2条[T:徐志北]；'
-            embody_cue = acting_anchor + '让人看清引起反应的神态、身形衣料或听清语气。'
+            embody_cue = acting_anchor + (
+                '写透眼前肉体变化与真实触感。' if intimate_active_now else '让人看清引起反应的神态、身形衣料或听清语气。'
+            )
             dyn_format = (embody_cue + protag_cue + voice_tier_cue + lateral_hint + decision_clause).strip()
             if dyn_format:
                 delta['output_format'] = dyn_format

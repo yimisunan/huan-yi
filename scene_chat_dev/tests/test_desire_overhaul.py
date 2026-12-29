@@ -44,19 +44,19 @@ class DesireOverhaulTests(unittest.TestCase):
         self.assertIn('宿主欲火高炽·控欲边缘', b_out)
         self.assertNotIn('射精临界', b_out)
         self.assertIn('体内残欲暗涌未褪', b_out)
-        self.assertIn('躯体深处潮湿充盈', b_out)
+        self.assertIn('小穴深处淫水泛滥湿透滑腻', b_out)
 
         # 2) Inside scene_active: climax=45 does NOT shadow host_desire=95; orgasm=85 does NOT shadow heroine desire=88
         st['intimate']['scene_active'] = True
         b_in = sc.compile_state_qualitative_brief(st, text='我抱住沈知韫亲吻')
         self.assertIn('宿主快感明显攀升', b_in)
         self.assertIn('宿主欲火高炽·控欲边缘', b_in)
-        self.assertIn('濒临失守顶点', b_in)
-        self.assertIn('情欲紧绷在临界平台', b_in)
-        # 3-heroine differentiated flavors (沈88平台 / 苏100破堤 / 徐68低好感屈辱反差)
+        self.assertIn('逼近高潮顶点', b_in)
+        self.assertIn('情欲抵至临界', b_in)
+        # 3-heroine differentiated flavors (沈88临界 / 苏100破堤 / 徐68低好感屈辱反差)
         self.assertIn('彻底忘却大嫂礼数与婚戒束缚', b_in)
         self.assertIn('越动情眼神越冷刺防备', b_in)
-        self.assertIn('私处已有细密湿润温热反应', b_in)
+        self.assertIn('腿心阴唇温热湿润、穴口已泛出明显滑腻透明水光', b_in)
 
         # 3) High host_desire (95) with low climax (10) MUST NOT emit ejaculation warning
         st['intimate']['host_phys'].update({'desire': 95, 'climax': 10})
