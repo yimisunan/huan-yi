@@ -65,6 +65,7 @@ def _voice_anchor_for_state(
     *,
     stage_hint: str = '',
     defense_intact: bool = True,
+    channel: str = 'phone',
 ) -> str:
     """Select 4-tier stage-appropriate System 1 voice anchor (glass wall / warm / torn / abyss accomplice + control)."""
     base = HEROINE_VOICE_ANCHORS.get(name, '克制自然、贴合豪门语境')
@@ -82,6 +83,7 @@ def _voice_anchor_for_state(
         aff = int(row.get('好感', 0) or 0)
         dep = int(row.get('堕落', 0) or 0)
         shame = int(row.get('羞耻', 100) or 100)
+        des = int(row.get('欲望', 0) or 0)
         res = int((((state.get('npc_mind') or {}).get(name) or {}).get('resentment')) or 0)
         ctrl = int((((state.get('intimate') or {}).get('control') or {}).get(name)) if isinstance((state.get('intimate') or {}).get('control'), dict) and (state.get('intimate') or {}).get('control').get(name) is not None else save_store.DEFAULT_HEROINE_CONTROL.get(name, -30))
         if aff >= 75 and (dep >= 30 or shame <= 45) and res < 30:
@@ -98,6 +100,14 @@ def _voice_anchor_for_state(
             short_nm = {'沈知韫': '知韫', '苏婉青': '婉青', '徐念薇': '念薇'}.get(name, '')
             if short_nm:
                 anchor += f'；私下对「{short_nm}」的亲密唤名已显纵容'
+        if channel == 'phone' and des >= 35 and res < 30:
+            sta = int(row.get('体力', 100) if row.get('体力') is not None else 100)
+            ag_t = int((((state.get('intimate') or {}).get('afterglow_window') or {}).get(name) or {}).get('turns') or 0)
+            pend_mi = set(((((state.get('npc_mind') or {}).get(name) or {}).get('relations') or {}).get('pending') or {}).keys())
+            import injection_core as _ic_mi
+            heavy_mi = _ic_mi.is_heavy_drunk(state, name, cur_sta=sta) if isinstance(state, dict) else False
+            if sta > 15 and not heavy_mi and ag_t == 0 and not ({'空间', '接触', '玩家暂停'} & pend_mi):
+                anchor += '；方才余热未散，回信措辞略显心神微乱、偶有停顿'
         return anchor
     if any(tok in str(stage_hint or '') for tok in ('深渊共犯', 'stage3')):
         return _HEROINE_ABYSS_ANCHORS[name]
@@ -538,7 +548,7 @@ def build_micro_beat_prompt(
     cast_lines = []
     for name in cast:
         sh = (stage_hints or {}).get(name, '') if isinstance(stage_hints, dict) else ''
-        anchor = _voice_anchor_for_state(name, state, stage_hint=sh, defense_intact=(not intimate_active))
+        anchor = _voice_anchor_for_state(name, state, stage_hint=sh, defense_intact=(not intimate_active), channel='live')
         cast_lines.append(f'- {name}：{anchor}')
     secret_rule, unlocked_notes = _build_secret_guard_clause(root, secrets_unlocked)
     sys_prompt = (

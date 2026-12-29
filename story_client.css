@@ -3938,6 +3938,27 @@
     background: radial-gradient(ellipse 92% 42% at 50% 0%, color-mix(in srgb, var(--rose) 22%, transparent), transparent 72%), linear-gradient(180deg, color-mix(in srgb, var(--surface) 44%, transparent) 0%, color-mix(in srgb, var(--surface) 80%, transparent) 48%, color-mix(in srgb, var(--bg) 96%, transparent) 100%);
     box-shadow: inset 0 0 84px color-mix(in srgb, var(--surface) 56%, transparent);
   }
+  html:not([data-mood="vigilance"])[data-desire-tier="warm"] body:not(.is-intimate-stage):not(.is-vigilant-stage) .ambient-mood-rim {
+    opacity: 0.36;
+    background: linear-gradient(90deg, transparent 14%, color-mix(in srgb, var(--rose) 65%, var(--aura-color)) 50%, transparent 86%);
+  }
+  html:not([data-mood="vigilance"]):not([data-mood="intimate"])[data-desire-tier="warm"] .ambient-vignette {
+    background: radial-gradient(ellipse 84% 32% at 50% 0%, color-mix(in srgb, var(--rose) 8%, transparent), transparent 68%), linear-gradient(180deg, color-mix(in srgb, var(--bg) 58%, transparent) 0%, color-mix(in srgb, var(--bg) 92%, transparent) 48%, var(--bg) 100%);
+  }
+  html:not([data-mood="vigilance"])[data-desire-tier="high"] body:not(.is-intimate-stage):not(.is-vigilant-stage) .ambient-mood-rim {
+    opacity: 0.58;
+    background: linear-gradient(90deg, transparent 10%, var(--rose) 50%, transparent 90%);
+  }
+  html:not([data-mood="vigilance"]):not([data-mood="intimate"])[data-desire-tier="high"] .ambient-vignette {
+    background: radial-gradient(ellipse 88% 36% at 50% 0%, color-mix(in srgb, var(--rose) 14%, transparent), transparent 70%), linear-gradient(180deg, color-mix(in srgb, var(--surface) 50%, transparent) 0%, color-mix(in srgb, var(--bg) 88%, transparent) 48%, var(--bg) 100%);
+  }
+  html:not([data-mood="vigilance"])[data-desire-tier="peak"] body:not(.is-intimate-stage):not(.is-vigilant-stage) .ambient-mood-rim {
+    opacity: 0.78;
+    background: linear-gradient(90deg, transparent 6%, var(--rose) 50%, transparent 94%);
+  }
+  html:not([data-mood="vigilance"]):not([data-mood="intimate"])[data-desire-tier="peak"] .ambient-vignette {
+    background: radial-gradient(ellipse 90% 40% at 50% 0%, color-mix(in srgb, var(--rose) 18%, transparent), transparent 72%), linear-gradient(180deg, color-mix(in srgb, var(--surface) 46%, transparent) 0%, color-mix(in srgb, var(--surface) 84%, transparent) 48%, var(--bg) 100%);
+  }
   html[data-mood="vigilance"] .ambient-vignette {
     background: radial-gradient(ellipse 92% 40% at 50% 0%, color-mix(in srgb, var(--jade) 18%, transparent), transparent 72%), linear-gradient(180deg, color-mix(in srgb, var(--surface) 54%, transparent) 0%, color-mix(in srgb, var(--bg) 84%, transparent) 48%, color-mix(in srgb, var(--bg) 97%, transparent) 100%);
     box-shadow: inset 0 0 96px rgba(5, 8, 13, 0.82);
@@ -6679,6 +6700,9 @@
     .galgame-stage[data-hero="徐承邺"] .galgame-hero-aura { --hero-aura: rgba(184, 176, 204, 0.18); }
     body.is-hero-speaking .galgame-hero-aura { opacity: 0.92; }
     body.is-intimate-stage .galgame-hero-aura { opacity: 1; --hero-aura: color-mix(in srgb, var(--rose) 28%, transparent); }
+    html[data-stage-mode="galgame"]:not([data-mood="vigilance"])[data-desire-tier="warm"] body:not(.is-intimate-stage):not(.is-vigilant-stage) .galgame-hero-aura { opacity: 0.74; --hero-aura: color-mix(in srgb, var(--rose) 20%, transparent); }
+    html[data-stage-mode="galgame"]:not([data-mood="vigilance"])[data-desire-tier="high"] body:not(.is-intimate-stage):not(.is-vigilant-stage) .galgame-hero-aura { opacity: 0.88; --hero-aura: color-mix(in srgb, var(--rose) 24%, transparent); }
+    html[data-stage-mode="galgame"]:not([data-mood="vigilance"])[data-desire-tier="peak"] body:not(.is-intimate-stage):not(.is-vigilant-stage) .galgame-hero-aura { opacity: 0.96; --hero-aura: color-mix(in srgb, var(--rose) 28%, transparent); }
     .galgame-visual-cam { position: absolute; inset: 0; z-index: 1; transform-origin: 50% 24%; transition: transform 0.65s var(--ease-spring); }
     html[data-stage-mode="galgame"][data-stage-motion="on"] body.is-hero-speaking:not(.is-galgame-gaze):not(.mode-decision) .galgame-visual-cam {
       transform: scale(1.024) translateY(-0.35%);

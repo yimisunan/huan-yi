@@ -3903,6 +3903,24 @@ def material_delivery_v2(story, key, job, chat_id, participant_id, options=None)
             z for z in (save_store.normalize_buffs_state(bundle_state.get('buffs'))['zones'])
             if ic_v2.zone_matches_scene(z, eff_loc_v2, eff_sub_v2)
         ]
+    _last_st_v2 = None
+    try:
+        _raw_data_v2 = prompt_files.get('data.json')
+        if _raw_data_v2:
+            _parsed_data_v2 = json.loads(_raw_data_v2)
+            if isinstance(_parsed_data_v2, dict) and isinstance(_parsed_data_v2.get('last_settlement'), dict):
+                _ls_chgs = [
+                    {'target': c.get('target'), 'attribute': c.get('attribute'),
+                     'before': c.get('before'), 'after': c.get('after'), 'delta': c.get('delta')}
+                    for c in (_parsed_data_v2['last_settlement'].get('changes') or ())
+                    if isinstance(c, dict) and c.get('attribute') == '欲望'
+                    and c.get('target') in save_store.HEROINES
+                    and int(c.get('delta') or 0) > 0
+                ]
+                if _ls_chgs:
+                    _last_st_v2 = {'changes': _ls_chgs}
+    except Exception:
+        _last_st_v2 = None
     effective_state = {
         **live_state,
         'location': eff_loc_v2,
@@ -3914,6 +3932,7 @@ def material_delivery_v2(story, key, job, chat_id, participant_id, options=None)
         'counters': copy.deepcopy(bundle_state.get('counters') or {}),
         'director': copy.deepcopy(bundle_state.get('director') or save_store.default_director()),
         'remote_vitals_targets': list(scenario.get('remote_vitals_targets') or []),
+        **({'last_settlement': _last_st_v2} if _last_st_v2 else {}),
         'mechanics': {
             **{k: copy.deepcopy(v) for k, v in bundle_state['mechanics'].items()
                if k not in ('visits', 'passive_events', 'physiology_history', 'physiology_seed', 'pregnancy_latent_until', 'host_opportunities')},
@@ -4160,6 +4179,7 @@ def material_delivery_v2(story, key, job, chat_id, participant_id, options=None)
     beat_mult_mat = max(1, int((job or {}).get('cluster_beat_count') or context.get('cluster_beat_count') or 1)) if is_cluster_seal_mat else 1
 
     settlement_spec = None
+    effective_state.pop('last_settlement', None)
     if protocol_mode == 'dual_stream_v2':
         # Stage 2 后台结算使用未裁剪的完整记忆视图（model_scope=False），保障 pending_facts / 锚点 share / 编年史与卷级归档
         mem_view_stage2 = save_store.retrieve_memory_view(

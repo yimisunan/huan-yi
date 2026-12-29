@@ -368,6 +368,8 @@ def build_wager_preview(
                 score += 7
             elif target_desire >= 60:
                 score += 4
+            elif target_desire >= 35:
+                score += 2
         if trig['primary'] != 'vigilance_evade' and bool(intl.get('scene_active')):
             if target_orgasm >= 80 or target in climax_held_set:
                 score += 5

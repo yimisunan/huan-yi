@@ -237,14 +237,16 @@ def build_heroine_desire_voice_tiers(panels, cast: list[str] | tuple[str, ...] |
             des = int(row.get('欲望', 0) or 0)
         except (TypeError, ValueError):
             continue
-        if sta <= 35 or des < 45:
+        if sta <= 35 or des < 30:
             continue
         if des >= 90:
             out[h] = {'tier': 'peak', 'cue': '临界溃堤：气息急促微哑、压不住轻颤，仍须100%忠于原词并尊重停手'}
         elif des >= 70:
             out[h] = {'tier': 'high', 'cue': '情潮翻涌：声线微颤、尾音发软发哑（保留本人声线脊梁反差）'}
-        else:
+        elif des >= 50:
             out[h] = {'tier': 'warm', 'cue': '暗涌初起：可偶带轻顿或压抑微喘，维持表面克制'}
+        else:
+            out[h] = {'tier': 'mild', 'cue': '微温略怯：尾音轻半度、偶有半拍微顿，保持日常克制不喘息'}
     return out
 
 
@@ -1439,6 +1441,14 @@ def build_voice_director_prompt(
     if intimate_note:
         user_obj['intimate_note'] = intimate_note
     # Priority-ordered arbitration & contradiction pruning (at most 4 coherent cues per heroine; static system_prompt stays +0)
+    _desire_hi = {
+        h: v for h, v in (desire_tiers or {}).items()
+        if isinstance(v, dict) and str(v.get('tier') or '') != 'mild'
+    } if isinstance(desire_tiers, dict) else {}
+    _desire_mild = {
+        h: v for h, v in (desire_tiers or {}).items()
+        if isinstance(v, dict) and str(v.get('tier') or '') == 'mild'
+    } if (isinstance(desire_tiers, dict) and int(intimate_level) < 1) else {}
     _track_specs = [
         ('stamina_cues', stamina_tiers),
         ('orgasm_cues', orgasm_tiers),
@@ -1449,9 +1459,10 @@ def build_voice_director_prompt(
         ('shame_cues', shame_tiers),
         ('body_dev_cues', body_dev_tiers),
         ('control_cues', control_tiers),
-        ('desire_cues', desire_tiers),
+        ('desire_cues', _desire_hi),
         ('depravity_cues', depravity_tiers),
         ('cycle_cues', cycle_tiers),
+        ('desire_cues', _desire_mild),
     ]
     _per_hero_count: dict[str, int] = {h: 0 for h in present_heroines}
     for _key, _tiers in _track_specs:
@@ -1480,10 +1491,14 @@ def build_voice_director_prompt(
                 continue
             if _key == 'hidden_state_cues' and _t_name == 'adrenaline_flush' and _vig_t == 'checkin_double_mask':
                 continue
+            if _key == 'desire_cues' and _t_name in ('mild', 'warm') and (
+                _hid_t == 'resentful_cold' or _vig_t in ('exposed_cornered', 'covert_hush')
+            ):
+                continue
             _bucket[h] = str(_slot.get('cue') or '')
             _per_hero_count[h] += 1
         if _bucket:
-            user_obj[_key] = _bucket
+            user_obj.setdefault(_key, {}).update(_bucket)
     if repeat_note:
         user_obj['avoid_repeat'] = repeat_note
 

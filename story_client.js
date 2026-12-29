@@ -4276,19 +4276,22 @@
 
   function deriveDesireTier(w) {
     if (!w) return 'calm';
-    const cast = w.cast || [];
+    const room = Array.isArray(w.intimate?.present_actors) && w.intimate.present_actors.length
+      ? w.intimate.present_actors
+      : (w.cast || []);
     const panels = parsePanels(w.panels || []);
-    let maxDes = 0, maxOrg = 0;
-    for (const name of cast) {
+    let maxDes = 0, maxOrg = 0, hasPresentHeroine = false;
+    for (const name of room) {
       if (!PEOPLE.includes(name)) continue;
+      hasPresentHeroine = true;
       const st = panels[name]?.stats || {};
       maxDes = Math.max(maxDes, Number(st['欲望']?.num ?? 0));
       maxOrg = Math.max(maxOrg, Number(st['高潮']?.num ?? 0));
     }
     const hDes = Number(w?.intimate?.host_phys?.desire ?? 0);
-    if (maxDes >= 85 || maxOrg >= 80) return 'peak';
-    if (maxDes >= 65 || hDes >= 85) return 'high';
-    if (maxDes >= 35 || hDes >= 60) return 'warm';
+    if (maxDes >= 80 || maxOrg >= 80) return 'peak';
+    if (maxDes >= 50 || hDes >= 65) return 'high';
+    if (maxDes >= 20 || (hDes >= 20 && (hasPresentHeroine || Boolean(w?.intimate?.scene_active)))) return 'warm';
     return 'calm';
   }
 
@@ -13760,10 +13763,11 @@
       return 10;
     }
     if (attr === '警惕' || attr === '发现等级') return 11;
-    if (attr === '亲密耐力' || attr === '宿主欲望' || attr === '射精临界') return 12;
-    if (attr === '魅力' || attr === '商业嗅觉') return 13;
-    if (attr === '积分' || attr === '经验值') return 14;
-    return 15;
+    if (attr === '宿主欲望' && Number(c?.delta || 0) > 0) return 12;
+    if (attr === '亲密耐力' || attr === '宿主欲望' || attr === '射精临界') return 13;
+    if (attr === '魅力' || attr === '商业嗅觉') return 14;
+    if (attr === '积分' || attr === '经验值') return 15;
+    return 16;
   }
 
   function appendChangePillContent(tag, c, mini) {

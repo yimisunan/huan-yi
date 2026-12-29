@@ -513,6 +513,349 @@ class DesireOverhaulTests(unittest.TestCase):
         ic.advance_intimate_state(st_h, {}, active_cast=['苏婉青'], category='A', elapsed_hours=0)
         self.assertEqual(st_h['intimate']['host_phys']['desire'], 34)
 
+    # ── P4: Frontstage Early/Mid Single-Slot Anchors, Late Anti-Checklist Compression & Zero-Load Hooks ──
+
+    def test_14_frontstage_early_mid_anchors_and_late_compression(self):
+        # 1) Desire 0 / host 0 stays clean with zero desire prose
+        st0 = save_store.default_state()
+        st0['location'] = '市中心顶层公寓'
+        st0['cast'] = ['苏婉青']
+        st0['presence']['徐志北']['location'] = '市中心顶层公寓'
+        st0['presence']['苏婉青']['location'] = '市中心顶层公寓'
+        st0['panels']['苏婉青'].update({'好感': 64, '羞耻': 90, '堕落': 4, '欲望': 0, '体力': 89})
+        st0['intimate']['host_phys'].update({'desire': 0, 'climax': 0, 'vigor': 100})
+        st0['intimate'].update({'scene_active': False, 'privacy': 'semi_open'})
+        b0 = sc.compile_state_qualitative_brief(st0, text='和苏婉青聊天')
+        self.assertNotIn('薄羞微热', b0)
+        self.assertNotIn('微躁余温', b0)
+
+        # 2) Early daily warmth (desire=25, host_desire=28) surfaces single-slot cues for both host & heroine
+        st_early = copy.deepcopy(st0)
+        st_early['panels']['苏婉青'].update({'欲望': 25})
+        st_early['intimate']['host_phys'].update({'desire': 28})
+        b_early = sc.compile_state_qualitative_brief(st_early, text='和苏婉青聊天')
+        self.assertIn('微躁余温', b_early)
+        self.assertIn('薄羞微热', b_early)
+        self.assertNotIn('方才', b_early)
+
+        # 3) Mid daily warmth (desire=38, host_desire=48) + delta pulse across threshold 35 replaces early cue (no stacking)
+        st_mid = copy.deepcopy(st0)
+        st_mid['panels']['苏婉青'].update({'好感': 72, '羞耻': 65, '堕落': 20, '欲望': 38})
+        st_mid['intimate']['host_phys'].update({'desire': 48})
+        st_mid['last_settlement'] = {'changes': [{'target': '苏婉青', 'attribute': '欲望', 'before': 33, 'after': 38, 'delta': 5}]}
+        b_mid = sc.compile_state_qualitative_brief(st_mid, text='和苏婉青聊天')
+        self.assertIn('刚被方才那一瞬勾得升温', b_mid)
+        self.assertIn('耳尖与颈侧余热未退', b_mid)
+        self.assertIn('目光易在她曲线处多停半拍', b_mid)
+        self.assertNotIn('薄羞微热', b_mid)
+        self.assertNotIn('微躁余温', b_mid)
+
+        # 4) Late intimate anti-checklist compression: folds 商业外行, deduplicates peak+desire body prose, skips conflicting 卵泡清醒期
+        st_late = copy.deepcopy(st0)
+        st_late['panels']['苏婉青'].update({'好感': 82, '羞耻': 30, '堕落': 65, '欲望': 92, '高潮': 82, '体力': 40, '内射': 3})
+        st_late['intimate']['wetness']['苏婉青'] = 80
+        st_late['intimate']['acute_shame']['苏婉青'] = 55
+        st_late['intimate']['host_phys'].update({'desire': 90, 'climax': 85, 'vigor': 60, 'edging_streak': 3})
+        st_late['intimate'].update({'scene_active': True, 'privacy': 'locked_private'})
+        b_late = sc.compile_state_qualitative_brief(st_late, text='抱紧苏婉青')
+        self.assertNotIn('商业外行', b_late)
+        self.assertNotIn('清朗充沛', b_late)
+        self.assertNotIn('沉甸大奶起伏泛红', b_late)
+        self.assertIn('逼近高潮顶点', b_late)
+        self.assertIn('情欲抵至临界', b_late)
+        self.assertIn('宿主欲火高炽·控欲边缘', b_late)
+        self.assertLess(len(b_late), 1150, f'Late Zone 2 should stay compressed (<1150), got {len(b_late)}')
+
+    def test_15_midgame_options_wager_voice_phone_and_frontend_hooks(self):
+        import micro_interaction as mi
+
+        # 1) relation_options midgame desire_warm_probe (25..59) & host_desire_press (>=40)
+        st = save_store.default_state()
+        st['intimate']['privacy'] = 'semi_open'
+        st['intimate']['host_phys']['desire'] = 45
+        prof = ic.compute_tension_profile('苏婉青', cur_aff=64, cur_shame=80, cur_des=30, cur_dep=4, privacy='semi_open')
+        ro_warm = ic.relation_options(
+            '苏婉青', prof, affection=64, shame=80, depravity=4, passive=1, energy=85,
+            privacy='semi_open', room=['苏婉青', '徐志北'], mind={}, mechanics=st['mechanics'],
+            intimate=st['intimate'], location='市中心顶层公寓', desire=30,
+        )
+        self.assertIn('desire_warm_probe', {o['id'] for o in ro_warm['options']})
+
+        ro_host = ic.relation_options(
+            '苏婉青', prof, affection=64, shame=80, depravity=4, passive=1, energy=85,
+            privacy='semi_open', room=['苏婉青', '徐志北'], mind={}, mechanics=st['mechanics'],
+            intimate=st['intimate'], location='市中心顶层公寓', desire=10,
+        )
+        self.assertIn('host_desire_press', {o['id'] for o in ro_host['options']})
+
+        # 2) scale_wager midgame target_desire 35..59 adds +2 transitional bonus
+        st_sw = save_store.default_state()
+        st_sw['location'] = '徐家主宅'
+        st_sw['cast'] = ['沈知韫']
+        st_sw['presence']['徐志北']['location'] = '徐家主宅'
+        st_sw['presence']['沈知韫']['location'] = '徐家主宅'
+        st_sw['panels']['沈知韫'].update({'好感': 60, '羞耻': 75, '欲望': 10})
+        p10 = sw.build_wager_preview(st_sw, action='强行扣住沈知韫的腰吻上去', selection={'option_id': 'C'})
+        st_sw['panels']['沈知韫']['欲望'] = 40
+        p40 = sw.build_wager_preview(st_sw, action='强行扣住沈知韫的腰吻上去', selection={'option_id': 'C'})
+        self.assertEqual(p40['effective_score'] - p10['effective_score'], 2)
+
+        # 3) voice_director mild tier (30..49) populates cue without forcing smart mode activation
+        tiers_m = vd.build_heroine_desire_voice_tiers({'苏婉青': {'欲望': 35, '体力': 80}}, ['苏婉青'])
+        self.assertEqual(tiers_m['苏婉青']['tier'], 'mild')
+        self.assertFalse(vd.should_run_voice_director(
+            'smart', tier='pro', messages=[{'kind': 'dialogue', 'speaker': '苏婉青', 'text': '你先坐。'}],
+            intimate_active=False, desire_tiers=tiers_m,
+        ))
+
+        # 4) micro_interaction phone anchor reflects residual warmth when desire >= 35 & resentment < 30
+        st_ph = save_store.default_state()
+        st_ph['panels']['苏婉青'].update({'好感': 66, '羞耻': 75, '堕落': 10, '欲望': 40})
+        anc_warm = mi._voice_anchor_for_state('苏婉青', st_ph)
+        self.assertIn('方才余热未散', anc_warm)
+        st_ph['npc_mind']['苏婉青']['resentment'] = 35
+        anc_res = mi._voice_anchor_for_state('苏婉青', st_ph)
+        self.assertNotIn('方才余热未散', anc_res)
+
+        # 5) Frontend hooks wired & CSS guardrails preserved
+        js_txt = (ROOT / 'story_client.js').read_text(encoding='utf-8')
+        css_txt = (ROOT / 'story_client.css').read_text(encoding='utf-8')
+        self.assertIn("if (attr === '宿主欲望' && Number(c?.delta || 0) > 0) return 12;", js_txt)
+        self.assertIn('hasPresentHeroine', js_txt)
+        self.assertIn('body:not(.is-intimate-stage):not(.is-vigilant-stage) .ambient-mood-rim', css_txt)
+        self.assertIn('body:not(.is-intimate-stage):not(.is-vigilant-stage) .galgame-hero-aura', css_txt)
+        self.assertIn('[data-desire-tier="warm"]', css_txt)
+        self.assertIn('[data-desire-tier="high"]', css_txt)
+        self.assertIn('[data-desire-tier="peak"]', css_txt)
+        self.assertLess(len(css_txt.splitlines()), 7500)
+
+    def test_16_adversarial_edge_cases_and_runtime_pulse_wiring(self):
+        import json
+        import shutil
+        import tempfile
+        import interaction_runtime as ir
+        import micro_interaction as mi
+        import story_compiler as sc
+        import 存档清理器 as cleaner
+
+        # 1) P0-1: material_delivery_v2 wires data.json last_settlement into Stage 1 user_delta and strips from Stage 2
+        with tempfile.TemporaryDirectory() as td:
+            from flask import Flask
+            import story_service as ss
+            dst = Path(td)
+            for fn in ('injection_core.py', 'round_runtime.py', 'save_store.py', 'story_compiler.py',
+                       'relationship_query.py', 'interaction_runtime.py', 'story_progression.py',
+                       'story_service.py', '存档清理器.py'):
+                if (ROOT / fn).is_file():
+                    shutil.copy2(ROOT / fn, dst / fn)
+            shutil.copytree(ROOT / 'txt文件', dst / 'txt文件')
+            cache_dir = dst / 'txt文件/.story-reading'
+            if cache_dir.exists():
+                shutil.rmtree(cache_dir)
+            for rel, txt in cleaner._initial_templates().items():
+                p = dst / rel
+                p.parent.mkdir(parents=True, exist_ok=True)
+                p.write_text(txt, encoding='utf-8')
+            app = Flask(__name__)
+            svc = ss.register_story_routes(app, dst)
+            st_iso, layers_iso, _ = save_store.load_bundle(dst, svc.store._files())
+            st_iso['panels']['沈知韫'].update({'好感': 62, '羞耻': 70, '堕落': 10, '欲望': 38, '体力': 90})
+            st_iso['intimate'].update({'scene_active': False, 'privacy': 'semi_open', 'present_actors': ['沈知韫', '徐志北']})
+            save_store.save_bundle(dst, st_iso, layers_iso)
+            (dst / 'data.json').write_text(json.dumps({
+                'round': 0,
+                'sceneTitle': '徐家主宅',
+                'storyNodes': [],
+                'presence': st_iso['presence'],
+                'last_settlement': {
+                    'changes': [{'target': '沈知韫', 'attribute': '欲望', 'before': 32, 'after': 38, 'delta': 6}],
+                },
+                'state_version': 0,
+            }, ensure_ascii=False), encoding='utf-8')
+            client = app.test_client()
+            tok = client.get('/api/story/bridge-info').get_json()['token']
+            live = client.get('/api/story/live').get_json()
+            created = client.post('/api/story/tasks', headers={'X-Story-Client': '1'}, json={
+                'request_id': 'req-des-pulse-1',
+                'base_revision': live['revision'],
+                'save_epoch': live['save_epoch'],
+                'entry_mode': 'live_interaction',
+                'action': '继续当前剧情',
+                'selection': {'segment_id': '', 'option_id': 'BEGIN'},
+            }).get_json()
+            self.assertEqual(created['task']['status'], 'queued')
+            claimed_resp = client.post('/api/story/worker/claim', headers={'X-Story-Bridge': tok}, json={
+                'model': {'key': '["CHAT","p","m"]', 'function_type': 'CHAT', 'provider_id': 'p',
+                          'provider_name': 'Prov', 'model_id': 'm', 'pricing_configured': True},
+            }).get_json()
+            self.assertIn('task', claimed_resp, f'claim failed: {claimed_resp}')
+            claimed = claimed_resp['task']
+            mat = client.post(f"/api/story/worker/{claimed['request_id']}/material", headers={'X-Story-Bridge': tok}, json={
+                'lease': claimed['lease'],
+                'chat_id': 'chat-t16',
+                'participant_id': 'card-t16',
+                'delivery_version': 2,
+                'protocol_mode': 'dual_stream_v2',
+                'synced_zone0_sha256': '',
+                'synced_zone1_sha256': '',
+                'last_committed_sequence': 0,
+                'is_fresh_session': True,
+            }).get_json()
+            self.assertIn('刚被方才那一瞬勾得升温', mat.get('input_text', ''))
+            self.assertNotIn('last_settlement', json.dumps(mat.get('settlement_spec'), ensure_ascii=False))
+
+        # Stale last_settlement (after != current desire) must NOT falsely fire pulse
+        st_stale = save_store.default_state()
+        st_stale['location'] = '市中心顶层公寓'
+        st_stale['cast'] = ['苏婉青']
+        st_stale['presence']['徐志北']['location'] = '市中心顶层公寓'
+        st_stale['presence']['苏婉青']['location'] = '市中心顶层公寓'
+        st_stale['panels']['苏婉青'].update({'好感': 66, '羞耻': 70, '欲望': 26, '体力': 85})
+        st_stale['intimate'].update({'scene_active': False, 'privacy': 'semi_open'})
+        st_stale['last_settlement'] = {'changes': [{'target': '苏婉青', 'attribute': '欲望', 'before': 32, 'after': 38, 'delta': 6}]}
+        b_stale = sc.compile_state_qualitative_brief(st_stale, text='聊天')
+        self.assertNotIn('刚被方才那一瞬勾得升温', b_stale)
+
+        # 2) P1-2: Host desire 45..69 solo / with 徐承邺 never leaks "她曲线"
+        st_solo = save_store.default_state()
+        st_solo['cast'] = ['徐承邺']
+        st_solo['intimate']['present_actors'] = ['徐志北', '徐承邺']
+        st_solo['intimate']['host_phys'].update({'desire': 55, 'climax': 0, 'vigor': 100})
+        b_solo = sc.compile_state_qualitative_brief(st_solo, text='和徐承邺寒暄')
+        self.assertNotIn('她曲线', b_solo)
+        self.assertIn('沉闷燥意', b_solo)
+
+        # 3) P1-3: Heroine daily 20..49 respects 徐承邺/open_public mask, contact_stopped, afterglow, pending
+        st_pub = copy.deepcopy(st_stale)
+        st_pub['panels']['苏婉青'].update({'欲望': 40})
+        st_pub['cast'] = ['苏婉青', '徐承邺']
+        st_pub['intimate']['present_actors'] = ['苏婉青', '徐承邺', '徐志北']
+        st_pub['intimate']['privacy'] = 'open_public'
+        b_pub = sc.compile_state_qualitative_brief(st_pub, text='一起喝茶')
+        self.assertIn('人前依旧强端端庄体面与分寸', b_pub)
+        self.assertNotIn('目光却发软躲闪', b_pub)
+
+        st_stop = copy.deepcopy(st_stale)
+        st_stop['panels']['苏婉青'].update({'欲望': 40})
+        st_stop['contact_stopped'] = True
+        self.assertNotIn('耳尖与颈侧余热未退', sc.compile_state_qualitative_brief(st_stop, text='退开一步'))
+
+        st_ag = copy.deepcopy(st_stale)
+        st_ag['panels']['苏婉青'].update({'欲望': 40})
+        st_ag['intimate']['afterglow_window']['苏婉青'] = {'turns': 2}
+        self.assertNotIn('耳尖与颈侧余热未退', sc.compile_state_qualitative_brief(st_ag, text='休息'))
+
+        st_pend = copy.deepcopy(st_stale)
+        st_pend['panels']['苏婉青'].update({'欲望': 40})
+        st_pend['npc_mind']['苏婉青']['relations'] = {'pending': {'玩家暂停': 1}, 'shared': {}}
+        self.assertNotIn('耳尖与颈侧余热未退', sc.compile_state_qualitative_brief(st_pend, text='说话'))
+
+        # 4) P1-4: relation_options guards (Day-1 沈知韫 glass wall, host_energy=0, pending, desire=65 cliff, public_mask_active)
+        st_ro = save_store.default_state()
+        st_ro['intimate']['privacy'] = 'semi_open'
+        st_ro['intimate']['host_phys']['desire'] = 50
+        prof_szy = ic.compute_tension_profile('沈知韫', cur_aff=52, cur_shame=100, cur_des=30, cur_dep=0, privacy='semi_open')
+        ro_szy = ic.relation_options(
+            '沈知韫', prof_szy, affection=52, shame=100, depravity=0, passive=0, energy=90,
+            privacy='semi_open', room=['沈知韫', '徐志北'], mind={}, mechanics=st_ro['mechanics'],
+            intimate=st_ro['intimate'], location='徐家主宅', desire=30,
+        )
+        self.assertNotIn('desire_warm_probe', {o['id'] for o in ro_szy['options']})
+
+        prof_swq = ic.compute_tension_profile('苏婉青', cur_aff=66, cur_shame=75, cur_des=65, cur_dep=10, privacy='semi_open')
+        ro_no_he = ic.relation_options(
+            '苏婉青', prof_swq, affection=66, shame=75, depravity=10, passive=1, energy=85, host_energy=0,
+            privacy='semi_open', room=['苏婉青', '徐志北'], mind={}, mechanics=st_ro['mechanics'],
+            intimate=st_ro['intimate'], location='市中心顶层公寓', desire=35,
+        )
+        self.assertNotIn('desire_warm_probe', {o['id'] for o in ro_no_he['options']})
+
+        ro_pend = ic.relation_options(
+            '苏婉青', prof_swq, affection=66, shame=75, depravity=10, passive=1, energy=85,
+            privacy='semi_open', room=['苏婉青', '徐志北'],
+            mind={'relations': {'pending': {'旧账': 1}, 'shared': {}}}, mechanics=st_ro['mechanics'],
+            intimate=st_ro['intimate'], location='市中心顶层公寓', desire=35,
+        )
+        self.assertNotIn('desire_warm_probe', {o['id'] for o in ro_pend['options']})
+
+        ro_65 = ic.relation_options(
+            '苏婉青', prof_swq, affection=66, shame=75, depravity=10, passive=1, energy=85,
+            privacy='semi_open', room=['苏婉青', '徐志北'], mind={}, mechanics=st_ro['mechanics'],
+            intimate=st_ro['intimate'], location='市中心顶层公寓', desire=65,
+        )
+        self.assertIn('desire_warm_probe', {o['id'] for o in ro_65['options']})
+
+        prof_pm = ic.compute_tension_profile('苏婉青', cur_aff=66, cur_shame=75, cur_des=35, cur_dep=10,
+                                             privacy='semi_open', public_mask_active=True)
+        ro_pm = ic.relation_options(
+            '苏婉青', prof_pm, affection=66, shame=75, depravity=10, passive=1, energy=85,
+            privacy='semi_open', room=['苏婉青', '徐志北'], mind={}, mechanics=st_ro['mechanics'],
+            intimate=st_ro['intimate'], location='市中心顶层公寓', desire=35,
+        )
+        pm_ids = {o['id'] for o in ro_pm['options']}
+        self.assertIn('public_mask_whisper', pm_ids)
+        self.assertNotIn('desire_warm_probe', pm_ids)
+
+        # 5) P1-5: micro_interaction live channel never leaks 回信措辞; phone channel guards stamina/afterglow/pending
+        st_mi = save_store.default_state()
+        st_mi['panels']['苏婉青'].update({'好感': 66, '羞耻': 75, '堕落': 10, '欲望': 42, '体力': 80})
+        self.assertNotIn('回信措辞', mi._voice_anchor_for_state('苏婉青', st_mi, channel='live'))
+        st_mi_low = copy.deepcopy(st_mi)
+        st_mi_low['panels']['苏婉青']['体力'] = 10
+        self.assertNotIn('方才余热未散', mi._voice_anchor_for_state('苏婉青', st_mi_low, channel='phone'))
+        st_mi_ag = copy.deepcopy(st_mi)
+        st_mi_ag['intimate']['afterglow_window']['苏婉青'] = {'turns': 1}
+        self.assertNotIn('方才余热未散', mi._voice_anchor_for_state('苏婉青', st_mi_ag, channel='phone'))
+        st_mi_pd = copy.deepcopy(st_mi)
+        st_mi_pd['npc_mind']['苏婉青']['relations'] = {'pending': {'空间': 1}, 'shared': {}}
+        self.assertNotIn('方才余热未散', mi._voice_anchor_for_state('苏婉青', st_mi_pd, channel='phone'))
+
+        # 6) P1-6: voice_director mild dropped on intimate_level>=1, pruned on resentful_cold/exposed_cornered, low priority & multi-heroine merge
+        msgs_vd = [
+            {'kind': 'dialogue', 'speaker': '苏婉青', 'text': '你别靠这么近。'},
+            {'kind': 'dialogue', 'speaker': '沈知韫', 'text': '先坐下说。'},
+        ]
+        des_both = vd.build_heroine_desire_voice_tiers(
+            {'苏婉青': {'欲望': 55, '体力': 80}, '沈知韫': {'欲望': 35, '体力': 80}},
+            ['苏婉青', '沈知韫'],
+        )
+        _, u_int = vd.build_voice_director_prompt(
+            msgs_vd, target_indices=[0, 1], tier='pro', tts_model='s2.1-pro', intimate_level=1, desire_tiers=des_both,
+        )
+        u_int_obj = json.loads(u_int)
+        self.assertIn('苏婉青', u_int_obj.get('desire_cues', {}))
+        self.assertNotIn('沈知韫', u_int_obj.get('desire_cues', {}))
+
+        _, u_daily = vd.build_voice_director_prompt(
+            msgs_vd, target_indices=[0, 1], tier='pro', tts_model='s2.1-pro', intimate_level=0, desire_tiers=des_both,
+        )
+        u_daily_obj = json.loads(u_daily)
+        self.assertIn('苏婉青', u_daily_obj.get('desire_cues', {}))
+        self.assertIn('沈知韫', u_daily_obj.get('desire_cues', {}))
+
+        _, u_res = vd.build_voice_director_prompt(
+            msgs_vd, target_indices=[0, 1], tier='pro', tts_model='s2.1-pro', intimate_level=0, desire_tiers=des_both,
+            hidden_tiers={'苏婉青': {'tier': 'resentful_cold', 'cue': '冷硬克制'}},
+            vigilance_tiers={'沈知韫': {'tier': 'exposed_cornered', 'cue': '压低防备'}},
+        )
+        u_res_obj = json.loads(u_res)
+        self.assertNotIn('desire_cues', u_res_obj)
+
+        # 4-cue cap: mild must NOT evict depravity_cues or cycle_cues
+        _, u_cap = vd.build_voice_director_prompt(
+            [{'kind': 'dialogue', 'speaker': '沈知韫', 'text': '怎么了。'}], target_indices=[0],
+            tier='pro', tts_model='s2.1-pro', intimate_level=0,
+            shame_tiers={'沈知韫': {'tier': 'shame', 'cue': 's'}},
+            control_tiers={'沈知韫': {'tier': 'ctrl', 'cue': 'c'}},
+            depravity_tiers={'沈知韫': {'tier': 'deep', 'cue': 'd'}},
+            cycle_tiers={'沈知韫': {'tier': 'ovulation_heat', 'cue': 'o'}},
+            desire_tiers={'沈知韫': {'tier': 'mild', 'cue': 'm'}},
+        )
+        u_cap_obj = json.loads(u_cap)
+        self.assertIn('depravity_cues', u_cap_obj)
+        self.assertIn('cycle_cues', u_cap_obj)
+        self.assertNotIn('desire_cues', u_cap_obj)
+
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)

@@ -6350,6 +6350,22 @@ def relation_options(name, profile, *, affection, shame, depravity, passive, ene
         if (profile['adrenaline_active'] and privacy == 'thin_wall' and not (shame >= 90 and depravity < 10)
                 and not conflict and not restrained and not heavy_drunk and not ending and energy >= 35 and host_energy > 0):
             offer('adrenaline_push', '趁心跳未平贴近试探', '趁着刚才余波未散、她心跳尚未平复的空当缓步贴近半寸，试探她错位悸动下的防线破绽')
+        if ((not crowd) and privacy in ('semi_open', 'thin_wall', 'under_cover')
+                and not profile['public_mask_active']
+                and not intimate.get('scene_active') and not conflict and not pending
+                and not restrained and not heavy_drunk and not ending
+                and energy >= 35 and host_energy > 0 and not (shame >= 90 and depravity < 10)):
+            _des_ro_pub = int(desire or 0)
+            _hdes_ro_pub = int(((intimate.get('host_phys') or {}).get('desire', 0)) or 0)
+            if _des_ro_pub >= 25:
+                _warm_probe_pub = {
+                    '沈知韫': '借着递物或收文件的空隙顺势拉近半寸，目光落在她微红颈侧停顿一拍，试探她端庄外壳下那丝暗涌',
+                    '苏婉青': '借她耳尖与颈侧未褪的薄热顺势往身侧挪近半步，温声低问她屋里是不是太闷热了些',
+                    '徐念薇': '顺着她微蜷发紧的指尖放慢语速靠前半寸，不动声色试探她强装冷淡还能端住几句',
+                }.get(name, '借着此刻气氛里的细微燥热顺势拉近半步轻声试探')
+                offer('desire_warm_probe', '借热轻探 · 拉近半步', _warm_probe_pub)
+            elif _hdes_ro_pub >= 40:
+                offer('host_desire_press', '压欲近逼 · 试探分寸', '压下腹底升腾的燥意从容逼近半步，借近在咫尺的呼吸与停顿试探她此刻会躲还是会软')
     elif restrained:
         hint = '情绪尚未平复，给她留点时间'
         offer('pause', '放慢一点', '提议缓一缓，让她决定什么时候再说')
@@ -6411,6 +6427,7 @@ def relation_options(name, profile, *, affection, shame, depravity, passive, ene
             if confusion_debt_ro:
                 offer('dissonance_press', '趁心虚步步紧逼', '趁她大脑正忙着替方才的动摇找借口、耳根发烫尚未回神，缓步逼近半寸直接戳破她的嘴硬')
             des_val_ro = int(desire or 0)
+            host_des_ro = int(((intimate.get('host_phys') or {}).get('desire', 0)) or 0)
             if des_val_ro >= 60:
                 _tease_act = {
                     '沈知韫': '借她气息微乱扣住腕骨逼近半寸，试探她威严外壳下的动情破绽',
@@ -6418,6 +6435,16 @@ def relation_options(name, profile, *, affection, shame, depravity, passive, ene
                     '徐念薇': '抬指轻抵她滚烫下颌逼视她眼底，试探她清醒克制还能撑几分',
                 }.get(name, '借着她此刻情潮涌动顺势贴近试探')
                 offer('desire_tease', '趁热贴近试探', _tease_act)
+            elif (not intimate.get('scene_active')) and (not pending) and host_energy > 0 and privacy in ('locked_private', 'thin_wall', 'under_cover', 'semi_open') and not (shame >= 90 and depravity < 10):
+                if des_val_ro >= 25:
+                    _warm_probe = {
+                        '沈知韫': '借着递物或收文件的空隙顺势拉近半寸，目光落在她微红颈侧停顿一拍，试探她端庄外壳下那丝暗涌',
+                        '苏婉青': '借她耳尖与颈侧未褪的薄热顺势往身侧挪近半步，温声低问她屋里是不是太闷热了些',
+                        '徐念薇': '顺着她微蜷发紧的指尖放慢语速靠前半寸，不动声色试探她强装冷淡还能端住几句',
+                    }.get(name, '借着此刻气氛里的细微燥热顺势拉近半步轻声试探')
+                    offer('desire_warm_probe', '借热轻探 · 拉近半步', _warm_probe)
+                elif host_des_ro >= 40:
+                    offer('host_desire_press', '压欲近逼 · 试探分寸', '压下腹底升腾的燥意从容逼近半步，借近在咫尺的呼吸与停顿试探她此刻会躲还是会软')
             if des_val_ro >= 85:
                 offer('desire_break', '压迫破堤 · 逼她失守', '趁她情欲逼近临界平台压低声线施压逼近，试探彻底击穿最后一层理智防线')
             if profile['acute_shame'] >= 45:

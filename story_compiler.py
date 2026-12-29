@@ -1507,9 +1507,25 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
             elif h_climax >= 40:
                 phys_parts.append('宿主快感明显攀升(下身肉棒彻底硬挺发烫、柱身充血敏感)')
         if h_des >= 85:
-            phys_parts.append('宿主欲火高炽·控欲边缘(小腹窜热难耐、下身硬胀抵着布料发紧，推进或克制全由玩家定夺)')
+            if physical and h_climax >= 80:
+                phys_parts.append('宿主欲火高炽·控欲边缘(推进或克制全由玩家定夺)')
+            else:
+                phys_parts.append('宿主欲火高炽·控欲边缘(小腹窜热难耐、下身硬胀抵着布料发紧，推进或克制全由玩家定夺)')
         elif h_des >= 70 or (physical and h_des >= 60):
-            phys_parts.append('喉结发紧、小腹燥热、裤裆明显发紧发胀(压着滚烫念头)' if not physical else '肉棒滚烫硬胀、呼吸沉烫')
+            if not physical:
+                phys_parts.append('喉结发紧、小腹燥热、裤裆明显发紧发胀(压着滚烫念头)')
+            elif h_climax >= 40:
+                phys_parts.append('欲火灼烫、呼吸沉烫')
+            else:
+                phys_parts.append('肉棒滚烫硬胀、呼吸沉烫')
+        elif (not physical) and h_des >= 45:
+            _host_room_sc = save_store.room_actors(intl, (state or {}).get('cast', []))
+            if any(h in _host_room_sc for h in save_store.HEROINES):
+                phys_parts.append('压着未散的燥热念头，近距对视时喉结微紧、目光易在她曲线处多停半拍')
+            else:
+                phys_parts.append('腹底压着未散的沉闷燥意，神色依旧克制平稳')
+        elif (not physical) and h_des >= 20:
+            phys_parts.append('腹底尚沉着一丝未散的微躁余温，表面克制从容')
         elif physical and h_des >= 30:
             phys_parts.append('下身充血发胀、体温升高')
         h_sess_rel = int(hp.get('session_releases', 0) or 0)
@@ -1537,7 +1553,8 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
         extra = f'，积分{host.get("积分", "0")}，经验值{host.get("经验值", "0")}' if include_points else ''
         biz_base = _biz_sense_desc(biz, has_leverage_plus=has_lev_plus_sc)
         biz_note = f'{biz_base}·深局棋手' if biz >= 80 else biz_base
-        notes.append(f'宿主状态：{st_desc}{charm_part}，商战眼界[{biz_note}]{skill_clause}{extra}{phys_clause}。')
+        biz_clause = '' if (intl.get('scene_active') and biz < 30) else f'，商战眼界[{biz_note}]'
+        notes.append(f'宿主状态：{st_desc}{charm_part}{biz_clause}{skill_clause}{extra}{phys_clause}。')
         spec_sc = mech.get('specializations') if isinstance(mech.get('specializations'), dict) else {}
         act_spec_sc = str(spec_sc.get('equipped') or spec_sc.get('trial') or '').strip()
         if act_spec_sc and not spec_sc.get('used'):
@@ -2265,6 +2282,7 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
         sig_z = save_store.HEROINE_SIGNATURE_ZONES.get(name)
 
         somatic_lead = []
+        somatic_bg = []
         wet_val = max(0, min(100, _safe_int((intl.get('wetness') or {}).get(name), 0)))
         in_room_here = (not remote) and (name in room_now)
         scene_on = bool(intl.get('scene_active'))
@@ -2274,6 +2292,17 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
         hp_sc_h = intl.get('host_phys') if isinstance(intl.get('host_phys'), dict) else {}
         host_clx_sc = _safe_int(hp_sc_h.get('climax'), 0)
         host_ref_sc = _safe_int(hp_sc_h.get('refractory'), 0)
+        # Delta pulse detection: check whether last settlement raised this heroine's desire across a low/mid tier
+        _last_st_sc = (state or {}).get('last_settlement') if isinstance((state or {}).get('last_settlement'), dict) else {}
+        _just_des_pulse = False
+        for _chg_sc in (_last_st_sc.get('changes') or ()):
+            if (isinstance(_chg_sc, dict) and _chg_sc.get('target') == name
+                    and _chg_sc.get('attribute') == '欲望' and _safe_int(_chg_sc.get('delta'), 0) > 0):
+                _b_d = _safe_int(_chg_sc.get('before'), 0)
+                _a_d = _safe_int(_chg_sc.get('after'), desire)
+                if _a_d == desire and any(_b_d < thr <= _a_d for thr in (20, 35, 50)):
+                    _just_des_pulse = True
+                    break
         if relevant and scene_on:
             if name in climax_held_sc or orgasm >= 99:
                 _edge_anchor = {
@@ -2295,8 +2324,17 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
                 somatic_lead.append('肉体刺激持续叠加，胸口与颈侧泛红出汗、乳尖发硬、大腿根绷颤、压抑喘息藏不住')
             if orgasm >= 75 and host_clx_sc >= 75 and host_ref_sc == 0:
                 somatic_lead.append('【双人同频窗口】她小穴高频绞紧抽搐与你临射临界高度重合，顺势顶弄极易共赴同频高潮（不代打释放）')
+        _stopped_now_sc = bool((state or {}).get('contact_stopped')) or contact_stopped(text)
+        _pending_topics_sc = set(((mind_slot.get('relations') or {}).get('pending') or {}).keys())
+        _daily_des_ok_sc = (
+            npc_st > 15 and (not heavy_drunk_sc) and resentment < 30
+            and (not _stopped_now_sc) and ag_turns_sc == 0
+            and not ({'玩家暂停', '接触', '空间'} & _pending_topics_sc)
+        )
+        _des_public_mask_sc = bool(public_crowded or priv_now == 'open_public' or ('徐承邺' in room_now))
         if in_room_here:
             if scene_on:
+                _peak_covers_body = bool(relevant and (name in climax_held_sc or orgasm >= 80))
                 _shame_contrast = '，理智越想端住体面与称谓，皮肉泛红充血、腿心湿滑下身体背叛的羞耻反差越刺眼' if shame >= 70 else ''
                 _des_flavor = {
                     '沈知韫': {
@@ -2316,14 +2354,19 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
                     },
                 }.get(name, {})
                 if desire >= 100 and 100 in _des_flavor:
-                    somatic_lead.append(_des_flavor[100])
+                    if _peak_covers_body:
+                        somatic_lead.append('情欲破堤彻底失守，再难顾忌理智与体面')
+                    else:
+                        somatic_lead.append(_des_flavor[100])
                 elif desire >= 80 and 80 in _des_flavor:
-                    somatic_lead.append(_des_flavor[80])
+                    if _peak_covers_body:
+                        somatic_lead.append('情欲抵至临界，理智难撑')
+                    else:
+                        somatic_lead.append(_des_flavor[80])
                 elif desire >= 60 and 60 in _des_flavor:
                     somatic_lead.append(_des_flavor[60])
                 elif desire >= 35:
                     somatic_lead.append('肌肤初起燥热泛红、胸口起伏略促、呼吸发烫，身体开始松动')
-                _stopped_now_sc = bool((state or {}).get('contact_stopped')) or contact_stopped(text)
                 if (
                     relevant and (not _stopped_now_sc)
                     and npc_st > 15 and (not heavy_drunk_sc)
@@ -2342,6 +2385,26 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
                     somatic_lead.append('体内残欲暗涌未褪、腿心仍留温热潮意，身处外人视线或半公开场合只能暗并双腿强端体面藏住破绽')
                 else:
                     somatic_lead.append('私下肌肤余热未散、敏感部位一触即烫')
+            elif _daily_des_ok_sc and desire >= 35:
+                if _des_public_mask_sc:
+                    somatic_lead.append('人前依旧强端端庄体面与分寸，只眼尾与指尖暗藏一丝不露声色的薄热与紧绷')
+                else:
+                    _mid_daily_des = {
+                        '沈知韫': '冷艳面具下隐有压不住的薄热，话尾微沉，指尖无意识摩挲杯沿或袖口',
+                        '苏婉青': '耳尖与颈侧余热未退，举止仍守大嫂体面，目光却发软躲闪、呼吸略浅',
+                        '徐念薇': '神情依旧冷淡疏离，偏凉指尖却微蜷发紧，被你逼近时呼吸不自觉变轻',
+                    }.get(name, '表面维持克制分寸，眼波与呼吸间却藏着压不住的微妙余热')
+                    somatic_lead.append(('刚被方才那一瞬勾得升温，' + _mid_daily_des) if _just_des_pulse else _mid_daily_des)
+            elif _daily_des_ok_sc and desire >= 20:
+                if _des_public_mask_sc:
+                    somatic_lead.append('人前维持寻常礼数分寸，心底隐约掠过一丝极浅燥意却未露声色')
+                else:
+                    _early_daily_des = {
+                        '沈知韫': '心头沉着一丝极浅燥意，面上愈发端冷持重',
+                        '苏婉青': '眼尾与心口藏着一丝薄羞微热，待你多了几分软怯慌意',
+                        '徐念薇': '眼底多了半分戒备下的微妙敏锐，刻意拉开半寸却藏不住耳后微烫',
+                    }.get(name, '心头留着一丝极浅薄热，神色克制却隐约泛起微妙波澜')
+                    somatic_lead.append(('刚被方才那一瞬勾得升温，' + _early_daily_des) if _just_des_pulse else _early_daily_des)
             _wd_tr_wet = ic.collect_equipped_wardrobe_traits(state, name) if isinstance(state, dict) else set()
             _att_st_wet = str((attire_map.get(name) or {}).get('state') or 'neat') if isinstance(attire_map.get(name), dict) else 'neat'
             if wet_val >= 80:
@@ -2395,7 +2458,9 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
                         }.get(name, '生理节律（温养倦软）：身子略显倦懒思暖，宜温和照料或口手胸足等迂回侍奉，蛮横深推易增抵触')
                     somatic_lead.append(_cyc_line + '（忌直写经期病状或周期术语）')
                 elif h_phase_sc == '卵泡清醒期' and (scene_on or desire >= 45):
-                    somatic_lead.append('生理节律（清朗充沛）：体能与思绪皆处充沛清醒状态，私下耐力稳健、越清醒越凸显被步步拿捏破防的反差质感（禁提周期术语）')
+                    # 亲密临近高潮或已进入情欲软瘫时，跳过与之直接冲突的「体能与思绪充沛清醒」常驻句
+                    if not (scene_on and (orgasm >= 70 or npc_st <= 45)):
+                        somatic_bg.append((1, '生理节律（清朗充沛）：体能与思绪皆处充沛清醒状态，私下耐力稳健、越清醒越凸显被步步拿捏破防的反差质感（禁提周期术语）'))
             cp_cnt = _int_stat(stats.get('内射', '0'), 0)
             if npc_st > 15 and cp_cnt >= 1 and (scene_on or h_phase_sc == '排卵高欲期'):
                 if cp_cnt >= 12:
@@ -2413,9 +2478,9 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
                     }.get(name, '小穴深处已熟悉精液灌满的坠胀感，燥动或清洗后反倒暗生空虚发痒渴求')
                     somatic_lead.append(_cp_mid)
                 elif cp_cnt >= 3:
-                    somatic_lead.append('小穴深处已记住滚烫精液直灌的坠胀热意，再度顶入深处时穴肉软化贴合得比理智更快')
+                    somatic_bg.append((2, '小穴深处已记住滚烫精液直灌的坠胀热意，再度顶入深处时穴肉软化贴合得比理智更快'))
                 elif scene_on:
-                    somatic_lead.append('曾被肉棒撑开顶进深处灌注的灼烫异物感仍留心悸余威，面对深入顶弄更易交织羞怯与腿根发颤')
+                    somatic_bg.append((1, '曾被肉棒撑开顶进深处灌注的灼烫异物感仍留心悸余威，面对深入顶弄更易交织羞怯与腿根发颤'))
         if relevant and (npc_st > 15 or (npc_st > 0 and ag_turns_sc > 0)):
             _targeted_bd = _detect_targeted_body_zones(text)
             if _targeted_bd:
@@ -2711,7 +2776,16 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
                 flags.append('身体留痕/余韵：' + tr_txt + '（隐性不外传，水痕须有观察路径）')
 
         if relevant and sig_z:
-            somatic_lead.append('个人敏感差异（仅相关接触时参考）：' + _BODY_ZONE_PROSE_LABELS.get(sig_z, sig_z))
+            somatic_bg.append((0, '个人敏感差异（仅相关接触时参考）：' + _BODY_ZONE_PROSE_LABELS.get(sig_z, sig_z)))
+        if somatic_bg:
+            # 高潮临界满槽（高潮>=80 或寸止悬停，且核心躯体锚点>=4 条）时仅保留最高权重背景项，防打卡过载；常规态完整保留
+            if scene_on and (orgasm >= 80 or name in climax_held_sc) and len(somatic_lead) >= 4:
+                _best_bg = max(somatic_bg, key=lambda x: x[0])
+                if _best_bg[0] >= 2:
+                    somatic_lead.append(_best_bg[1])
+            else:
+                for _, _bg_txt in sorted(somatic_bg, key=lambda x: -x[0]):
+                    somatic_lead.append(_bg_txt)
 
         if name == '苏婉青':
             if not su_unlocked and aff >= 75:
