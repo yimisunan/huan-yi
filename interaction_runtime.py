@@ -3339,6 +3339,12 @@ def build_privacy_guard_meta(state, *, text='', op=None, resolution=None):
                 taints.append(('res_intimate_active', set(room_set)))
         evs = resolution.get('events')
         if isinstance(evs, list):
+            _sensitive_ds_priv_tags = {
+                '刺激_视觉', '刺激_嗅觉', '刺激_听觉', '刺激_物理',
+                '临界突破_魅力压迫', '临界突破_心理羞辱',
+                '高潮_轻度累积', '高潮_中度累积', '高潮_重度累积',
+                '触发高潮_绝顶清算', '自慰_暗中纾解',
+            }
             ev_targets = set()
             ev_hit = False
             for ev in evs:
@@ -3346,7 +3352,11 @@ def build_privacy_guard_meta(state, *, text='', op=None, resolution=None):
                     continue
                 grp = str(ev.get('group') or '')
                 tags = ev.get('tags') or ()
-                if grp in ('shame_events', 'desire_events') and tags:
+                is_priv_ev = (
+                    (grp == 'shame_events' and bool(tags))
+                    or (grp == 'ds_events' and any(t in _sensitive_ds_priv_tags for t in tags))
+                )
+                if is_priv_ev:
                     ev_hit = True
                     tgt = str(ev.get('target') or '').strip()
                     if tgt in room_set:
@@ -4434,18 +4444,18 @@ def material_delivery_v2(story, key, job, chat_id, participant_id, options=None)
             'intimate_active': intl_active_mat,
             'intimate_level': intl_level_mat,
             'recent_repeated_tags': recent_repeated_voice_tags,
-            'desire_tiers': vd.build_heroine_desire_voice_tiers(bundle_state.get('panels') or effective_state.get('panels'), cast),
+            'desire_tiers': vd.build_heroine_desire_voice_tiers(stage1_panels_vd, cast),
             'depravity_tiers': vd.build_heroine_depravity_voice_tiers(
-                bundle_state.get('panels') or effective_state.get('panels'),
+                stage1_panels_vd,
                 cast,
-                privacy=str((effective_state.get('intimate') or {}).get('privacy') or 'open_public'),
-                intimate_active=intl_active_mat,
+                privacy=str((stage1_state.get('intimate') or effective_state.get('intimate') or {}).get('privacy') or 'open_public'),
+                intimate_active=stage1_intl_active,
             ),
             'shame_tiers': vd.build_heroine_shame_voice_tiers(
-                bundle_state.get('panels') or effective_state.get('panels'),
+                stage1_panels_vd,
                 cast,
-                acute_shame_map=(effective_state.get('intimate') or {}).get('acute_shame'),
-                intimate_active=intl_active_mat,
+                acute_shame_map=(stage1_state.get('intimate') or effective_state.get('intimate') or {}).get('acute_shame'),
+                intimate_active=stage1_intl_active,
             ),
             'orgasm_tiers': vd.build_heroine_orgasm_voice_tiers(
                 stage1_panels_vd,
@@ -5434,7 +5444,8 @@ def _sanitize_settlement_mechanical_noise(settlement, context, files, root, *, r
         # Daily A/B boundary sanitizer: in non-intimate daily turns, silently drop polite-care/accidental
         # false positives on DS_04 (刺激_物理), SHAME_19 (心理破冰_暧昧试探), and orphan AFFECTION_12 (欲拒还迎_嘴硬心软).
         cat_now = str(res.get('category') or '').strip().upper()
-        intimate_now = bool((res.get('scene_state') or {}).get('intimate_active')) if isinstance(res.get('scene_state'), dict) else False
+        ss_bd = res.get('scene_state') if isinstance(res.get('scene_state'), dict) else {}
+        intimate_now = bool(ss_bd.get('intimate_active'))
         active_sensual_mod_targets = set()
         active_phys_device_targets = set()
         try:
@@ -5442,10 +5453,30 @@ def _sanitize_settlement_mechanical_noise(settlement, context, files, root, *, r
             if not intimate_now:
                 intimate_now = bool((bundle_st_bd.get('intimate') or {}).get('scene_active'))
             eff_priv_bd = str(
-                ((res.get('scene_state') or {}).get('privacy') if isinstance(res.get('scene_state'), dict) else None)
+                ss_bd.get('privacy')
                 or ((bundle_st_bd.get('intimate') or {}).get('privacy'))
                 or 'open_public'
             )
+            if not intimate_now and cat_now == 'B' and eff_priv_bd != 'open_public':
+                _room_bd = set(
+                    ss_bd.get('present_actors')
+                    or (bundle_st_bd.get('intimate') or {}).get('present_actors')
+                    or (bundle_st_bd.get('cast') or ())
+                )
+                if '徐承邺' not in _room_bd:
+                    _is_cluster_bd = len(sp._split_cluster_inputs(str(raw_input or (context or {}).get('action') or (context or {}).get('text') or ''))) >= 2
+                    _intimate_esc_tags = {
+                        'C烈度_中度', 'C烈度_深度', 'C烈度_重度',
+                        '高潮_轻度累积', '高潮_中度累积', '高潮_重度累积', '触发高潮_绝顶清算',
+                        '临界突破_魅力压迫', '临界突破_心理羞辱',
+                    }
+                    _has_esc_ev = any(
+                        isinstance(ev, dict) and isinstance(ev.get('tags'), list) and bool(set(ev['tags']) & _intimate_esc_tags)
+                        for ev in kept
+                    )
+                    _has_body_acts_bd = bool(isinstance(ss_bd.get('body_acts'), dict) and any(ss_bd['body_acts'].values()))
+                    if _has_esc_ev or (_is_cluster_bd and _has_body_acts_bd):
+                        intimate_now = True
             _bd_actors = ((bundle_st_bd.get('buffs') or {}).get('actors') or {})
             for _bh in save_store.HEROINES:
                 _bh_mods = {

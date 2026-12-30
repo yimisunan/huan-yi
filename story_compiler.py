@@ -1558,6 +1558,8 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
             phys_parts.append('腹底尚沉着一丝未散的微躁余温，表面克制从容')
         elif physical and h_des >= 30:
             phys_parts.append('下身充血发胀、体温升高')
+        elif physical and h_des >= 20:
+            phys_parts.append('方才余热未全退，腹底仍沉着低沉滚烫的蓄势余温')
         h_sess_rel = int(hp.get('session_releases', 0) or 0)
         if physical and h_ref > 0:
             if h_ref >= 2:
@@ -7348,7 +7350,7 @@ def build_gate_hint(state, names, *, runtime=None):
         cap = _safe_int(dep_caps.get(name), 30)
         if cap not in (30, 60, 90, 100):
             cap = 30
-        seg = '低' if aff < 30 else ('中' if aff < 60 else '高')
+        seg = '低' if aff < 30 else ('中' if aff < 60 else ('高' if aff < 80 else '极高'))
         pas_seg = ('凡人', '洞察', '滤镜', '瓦解', '深渊支配')[pas_gh]
         sta_seg = '透支见底' if sta_gh <= 0 else ('断电' if sta_gh <= 15 else ('倦怠' if sta_gh < 35 else ('消耗' if sta_gh < 60 else '充沛')))
         shame_seg = '高' if shame > 70 else ('中' if shame >= 40 else '低')
@@ -7368,7 +7370,7 @@ def build_gate_hint(state, names, *, runtime=None):
         fl_seg = '满胀' if fl_t_gh >= 17 else ('余韵' if fl_t_gh >= 1 else '无')
         first_cp_seg = '已破' if (cp_gh >= 1 or any('内射' in str(k) for k in (ft_gh.get(name) or ()))) else '未破'
         des_seg = '低' if des < 30 else ('中' if des < 60 else ('平台' if des < 80 else '临界'))
-        org_seg = '低' if org < 40 else ('中' if org < 80 else '临界')
+        org_seg = '临界悬停' if name in held_set_gh else ('低' if org < 40 else ('中' if org < 80 else '临界'))
         dep_seg = '初裂' if dep < 30 else ('松动' if dep < 60 else ('沉沦' if dep < 90 else '深渊'))
         if cap >= 100:
             lock_seg = '满顶'
@@ -7430,6 +7432,10 @@ def build_gate_hint(state, names, *, runtime=None):
                     _hp_gh = str((ic.determine_cycle_detail(name, cur_day_gh) or {}).get('hormone_phase') or '')
                 if _hp_gh in _cyc_seg_labels:
                     entry['周期相'] = _cyc_seg_labels[_hp_gh]
+        if aff >= 80:
+            entry['社交微幅'] = '已满'
+        if name == '苏婉青' and (aff >= 75 or bool(mech_gh.get('su_affection_85_unlocked'))):
+            entry['好感锁'] = '已破初锁' if bool(mech_gh.get('su_affection_85_unlocked')) else ('临锁待破' if aff >= 80 else '逼近初锁')
         if name in held_set_gh:
             entry['悬停'] = '临界悬停'
         charm_bt_fl_gh, humil_bt_fl_gh = ic.compute_breakthrough_floors(host_charm_gh, dep)
@@ -7511,10 +7517,12 @@ def build_npc_mind_settlement_brief(state, cast):
 
 
 def build_host_gate_hint(state):
-    """按纯中文零数字段向 Stage 2 提供宿主商战、魅力与本场魅力冷却闸门提示（仅进动态 user_context，静态 +0）。"""
+    """按纯中文零数字段向 Stage 2 提供宿主商战、魅力、本场魅力冷却与按需生理状态闸门提示（仅进动态 user_context，静态 +0）。"""
     panel_map = _parse_panel_map((state or {}).get('panels'))
     host_row = panel_map.get('系统宿主') if isinstance(panel_map.get('系统宿主'), dict) else {}
     mech_hgh = (state or {}).get('mechanics') if isinstance((state or {}).get('mechanics'), dict) else {}
+    intl_hgh = (state or {}).get('intimate') if isinstance((state or {}).get('intimate'), dict) else {}
+    hp_hgh = intl_hgh.get('host_phys') if isinstance(intl_hgh.get('host_phys'), dict) else {}
     biz_v = _safe_int(host_row.get('商业嗅觉'), 0)
     charm_v = _safe_int(host_row.get('魅力'), 70)
     _h_sk_hgh = set(mech_hgh.get('host_skills') or ())
@@ -7545,6 +7553,34 @@ def build_host_gate_hint(state):
         '魅力段': charm_seg,
         '魅力本场': charm_cd,
     }
+    scene_act_hgh = bool(intl_hgh.get('scene_active'))
+    h_des_v = _safe_int(hp_hgh.get('desire'), 0)
+    h_clx_v = _safe_int(hp_hgh.get('climax'), 0)
+    h_ref_v = _safe_int(hp_hgh.get('refractory'), 0)
+    h_edge_v = _safe_int(hp_hgh.get('edging_streak'), 0)
+    h_vig_v = _safe_int(hp_hgh.get('vigor'), 100) if hp_hgh.get('vigor') is not None else 100
+    if scene_act_hgh or h_des_v >= 25:
+        out_hgh['欲火段'] = (
+            '控欲边缘' if h_des_v >= 85 else (
+                '灼烫' if h_des_v >= 60 else (
+                    '微躁' if h_des_v >= 25 else '平稳'
+                )
+            )
+        )
+    if scene_act_hgh or h_clx_v >= 40 or h_ref_v > 0:
+        out_hgh['射精临界段'] = (
+            '满槽待决' if h_clx_v >= 100 else (
+                '临射边缘' if h_clx_v >= 80 else (
+                    '攀升' if h_clx_v >= 40 else '平稳'
+                )
+            )
+        )
+    if h_ref_v > 0:
+        out_hgh['不应期'] = '重度恢复' if h_ref_v >= 2 else '短不应期'
+    if h_clx_v >= 80 and h_edge_v > 0:
+        out_hgh['控场'] = '极限控场' if h_edge_v >= 3 else '蓄势中'
+    if h_vig_v < 45:
+        out_hgh['亲密耐力段'] = '见底' if h_vig_v < 15 else ('偏紧' if h_vig_v < 25 else '消耗')
     _sk_labels = {
         'biz_mastery': '商战统御',
         'biz_radar': '商战统御',
@@ -7949,7 +7985,7 @@ def build_settlement_spec(root, state, projection, text, selected, resolved_op, 
         if _gate_hint:
             user_context['gate_hint'] = _gate_hint
             user_context['gate_hint_note'] = (
-                'gate_hint 仅为分段闸门提示（无精确数值）：好感段 低<30/中30-59/高≥60；被动段 凡人/洞察/滤镜/瓦解/深渊支配（滤镜起破冰窗口延至羞耻>55）；'
+                'gate_hint 仅为分段闸门提示（无精确数值）：好感段 低<30/中30-59/高60-79/极高≥80（社交微幅=已满时勿用社交微幅回馈占槽；苏婉青按需出现好感锁=逼近初锁/临锁待破/已破初锁）；被动段 凡人/洞察/滤镜/瓦解/深渊支配（滤镜起破冰窗口延至羞耻>55）；'
                 '体力段 充沛/消耗/倦怠/断电/透支见底（倦怠应给减负选项，断电禁高负荷，透支见底只留无负荷与照料）；'
                 '羞耻段 高>70/中40-70/低<40；破冰 可用(常规羞耻>70或滤镜起>55且未冷却)/冷却/超窗(冷却或超窗禁报心理破冰_暧昧试探)；瞬羞 涌动/平稳；'
                 '欲望段 低<30/中30-59/平台60-79/临界≥80（临界突破_*以按需出现的破欲字段为准：压迫/羞辱皆可、魅力压迫可破或叠加刺激可破且正文有压迫/羞辱实证时可报）；'
@@ -7958,7 +7994,7 @@ def build_settlement_spec(root, state, projection, text, selected, resolved_op, 
                 '体液锁 满胀/余韵/无；首射 未破/已破（首次内射由引擎自动升级派生，正文实写内射/灌进深处即报常规内射或初次内射）；'
                 '敏区 极敏/开敏/生涩（body_acts 仅报本幕实证触及的亲密部位）；'
                 '天平段 她稳占上位/她略占主导/势均力敌/你渐占上风/你主导节奏（已含公开场合位阶修正）；'
-                'host_gate_hint 为宿主段位（商战段/魅力段/魅力本场：魅力本场=冷却时禁重报优雅掌控_魅力精进；商业_*须援引正文实际商业/情报/博弈语句，商业_战略突破须有实质战略破局依据）；'
+                'host_gate_hint 为宿主段位（商战段/魅力段/魅力本场：魅力本场=冷却时禁重报优雅掌控_魅力精进；按需出现欲火段/射精临界段/不应期/控场/亲密耐力段，正文主角实写释放时须报 scene_state.host_release=true，同步绝顶须双方相符；商业_*须援引正文实际商业/情报/博弈语句，商业_战略突破须有实质战略破局依据）；'
                 '堕落段 初裂<30/松动30-59/沉沦60-89/深渊≥90；'
                 '阶梯锁 一/二/三阶临锁待破分别对应主动破锁_30/60/90阶梯（仅临锁待破且正文有她清醒主动越界动作或明确请求时可报对应一阶；正常或满顶禁报）；'
                 '防线 高墙(羞耻≥90且堕落<10)/松动；欲拒还迎 锁定=芥蒂≥30；合意沉沦 未达=高好感门槛未达。'

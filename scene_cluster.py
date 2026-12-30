@@ -266,12 +266,20 @@ def compute_shadow_physiology(base_state: dict | None, cluster: dict | None) -> 
         if isinstance(ag_src.get(h), dict) else 0
         for h in heroines
     }
+    ag_grace = {
+        h: bool((ag_src.get(h) or {}).get('fluid_relief_grace'))
+        if isinstance(ag_src.get(h), dict) else False
+        for h in heroines
+    }
     held = {h for h in (intl.get('climax_held_targets') or ()) if h in heroines}
     scene_active = bool(intl.get('scene_active'))
     hp = intl.get('host_phys') if isinstance(intl.get('host_phys'), dict) else {}
     h_clx = max(0, min(100, _safe_int(hp.get('climax'), 0)))
     h_des = max(0, min(100, _safe_int(hp.get('desire'), 0)))
     h_ref = max(0, min(2, _safe_int(hp.get('refractory'), 0)))
+    h_edge = max(0, min(20, _safe_int(hp.get('edging_streak'), 0)))
+    h_sess_rel = max(0, _safe_int(hp.get('session_releases'), 0))
+    has_vp_sh = 'vitality_pacing' in set(((base_state.get('mechanics') or {}).get('host_skills') or ()))
 
     for beat in beats:
         if not isinstance(beat, dict):
@@ -298,6 +306,10 @@ def compute_shadow_physiology(base_state: dict | None, cluster: dict | None) -> 
         if sc.contact_stopped(inp) or prose_stopped:
             scene_active = False
             held.clear()
+            h_edge = 0
+            h_sess_rel = 0
+            h_clx = max(0, h_clx - 40)
+            h_ref = max(0, h_ref - 1)
             for h in cast_heroines:
                 org[h] = max(0, org[h] - 15)
                 wet[h] = max(0, wet[h] - 15)
@@ -359,24 +371,32 @@ def compute_shadow_physiology(base_state: dict | None, cluster: dict | None) -> 
                 else:
                     next_o = org[h]
 
-                if edge_for_h and not has_peak:
+                if has_peak:
+                    was_held = h in held
+                    org[h] = 0
+                    des[h] = min(des[h], 35)
+                    s_org[h] += 1
+                    ag[h] = 2
+                    ag_grace[h] = True
+                    held.discard(h)
+                    if was_held:
+                        wet[h] = min(100, wet[h] + 15)
+                elif edge_for_h:
                     if next_o >= 95 or h in held:
                         org[h] = 99
                         held.add(h)
                     else:
                         org[h] = min(99, next_o)
-                elif has_peak or next_o >= 100:
-                    was_held = h in held
-                    org[h] = 0
-                    s_org[h] += 1
-                    ag[h] = 2
-                    held.discard(h)
-                    if was_held:
-                        wet[h] = min(100, wet[h] + 15)
+                elif next_o >= 100:
+                    # 正文未写实泄时与正式结算对齐：默认悬停 99% 临界而非越权影子绝顶
+                    org[h] = 99
+                    held.add(h)
                 else:
                     org[h] = min(99, next_o)
                     if ag[h] > 0:
                         ag[h] = max(0, ag[h] - 1)
+                        if ag[h] == 0:
+                            ag_grace[h] = False
             else:
                 if has_intimate_touch:
                     des[h] = min(100, des[h] + 5)
@@ -386,6 +406,8 @@ def compute_shadow_physiology(base_state: dict | None, cluster: dict | None) -> 
                     ac[h] = max(0, ac[h] - (15 if not scene_active else 10))
                 if ag[h] > 0:
                     ag[h] = max(0, ag[h] - 1)
+                    if ag[h] == 0:
+                        ag_grace[h] = False
                 if not scene_active:
                     wet[h] = max(0, wet[h] - 10)
                     org[h] = max(0, org[h] - 10)
@@ -398,8 +420,13 @@ def compute_shadow_physiology(base_state: dict | None, cluster: dict | None) -> 
         if host_released:
             h_clx = 0
             h_des = 20 if scene_active else 10
-            h_ref = 1
+            raw_ref_sh = 2 if (scene_active and h_sess_rel >= 1) else 1
+            h_ref = 1 if has_vp_sh else raw_ref_sh
+            h_sess_rel = (h_sess_rel + 1) if scene_active else 0
+            h_edge = 0
         else:
+            if not scene_active:
+                h_sess_rel = 0
             hc_add = 0
             if male_stim.get('core'):
                 hc_add = 14 + (3 if onstage_max_wet >= 80 else (1 if onstage_max_wet >= 50 else 0))
@@ -416,6 +443,10 @@ def compute_shadow_physiology(base_state: dict | None, cluster: dict | None) -> 
                 h_des = min(100, h_des + 5)
             if h_ref > 0:
                 h_ref = max(0, h_ref - 1)
+            if scene_active and h_clx >= 80:
+                h_edge = min(20, h_edge + 1)
+            else:
+                h_edge = 0
 
     return {
         'estimated': True,
@@ -428,9 +459,12 @@ def compute_shadow_physiology(base_state: dict | None, cluster: dict | None) -> 
         'climax_held_targets': [h for h in heroines if h in held],
         'session_orgasms': s_org,
         'afterglow_turns': ag,
+        'afterglow_satiated': ag_grace,
         'host_climax': h_clx,
         'host_desire': h_des,
         'host_refractory': h_ref,
+        'host_edging_streak': h_edge,
+        'host_session_releases': h_sess_rel,
     }
 
 
@@ -488,6 +522,10 @@ def apply_shadow_physiology_to_state(state: dict, shadow: dict | None) -> dict:
             if prev_slot['turns'] > 0:
                 so_val = _safe_int((shadow.get('session_orgasms') or {}).get(h), 1)
                 prev_slot['orgasm_count'] = max(1, so_val if so_val is not None else 1)
+                if isinstance(shadow.get('afterglow_satiated'), dict) and h in shadow['afterglow_satiated']:
+                    prev_slot['fluid_relief_grace'] = bool(shadow['afterglow_satiated'][h])
+            else:
+                prev_slot['fluid_relief_grace'] = False
             ag_map[h] = prev_slot
         intl['afterglow_window'] = ag_map
     if 'scene_active' in shadow:
@@ -502,6 +540,12 @@ def apply_shadow_physiology_to_state(state: dict, shadow: dict | None) -> dict:
     iv_hr = _safe_int(shadow.get('host_refractory'))
     if iv_hr is not None:
         hp['refractory'] = max(0, min(2, iv_hr))
+    iv_he = _safe_int(shadow.get('host_edging_streak'))
+    if iv_he is not None:
+        hp['edging_streak'] = max(0, min(20, iv_he))
+    iv_hsr = _safe_int(shadow.get('host_session_releases'))
+    if iv_hsr is not None:
+        hp['session_releases'] = max(0, iv_hsr)
     intl['host_phys'] = hp
     out['intimate'] = intl
 

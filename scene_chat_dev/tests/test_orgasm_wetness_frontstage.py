@@ -647,7 +647,7 @@ class OrgasmWetnessFrontstageTests(unittest.TestCase):
         overlaid_stop = scluster.apply_shadow_physiology_to_state(st_room, sh_room)
         self.assertFalse(overlaid_stop['intimate']['scene_active'])
 
-        # 11.3 正常性爱正文“松开下唇 / 忍住没叫出声”不误停手也不误锁 99%
+        # 11.3 正常性爱正文“松开下唇 / 忍住没叫出声”不误停手：未写实泄锁 99% 悬停，实写高潮痉挛正常触发绝顶且同步降欲/饱足
         st_fp = self._fresh_state(scene_active=True, cast=('沈知韫',))
         st_fp['panels']['沈知韫'].update(欲望=85, 堕落=60, 高潮=88, 体力=85)
         st_fp['intimate']['wetness']['沈知韫'] = 75
@@ -658,7 +658,15 @@ class OrgasmWetnessFrontstageTests(unittest.TestCase):
         }]
         sh_fp = scluster.compute_shadow_physiology(st_fp, cl_fp)
         self.assertTrue(sh_fp['scene_active'])
-        self.assertEqual(sh_fp['session_orgasms']['沈知韫'], 1, '正常“忍住没叫出声”不得误锁 99% 阻断绝顶')
+        self.assertEqual(sh_fp['orgasm']['沈知韫'], 99, '未写实泄正文时触顶默认悬停 99% 不越权代演绝顶')
+        self.assertEqual(sh_fp['session_orgasms']['沈知韫'], 0)
+        cl_fp_peak = copy.deepcopy(cl_fp)
+        cl_fp_peak['beats'][0]['messages'][0]['text'] = '她松开紧咬的下唇，咬唇忍住没叫出声，你沉腰将肉棒深顶入她湿热小穴，她失控迎来剧烈的高潮痉挛。'
+        sh_fp_peak = scluster.compute_shadow_physiology(st_fp, cl_fp_peak)
+        self.assertTrue(sh_fp_peak['scene_active'])
+        self.assertEqual(sh_fp_peak['session_orgasms']['沈知韫'], 1, '正常“忍住没叫出声”不得误锁 99% 阻断真实绝顶')
+        self.assertLessEqual(sh_fp_peak['desire']['沈知韫'], 35)
+        self.assertTrue(sh_fp_peak['afterglow_satiated']['沈知韫'])
 
         # 11.4 日常轻触不误开 scene_active=True；未揭幕末句不提前剧透
         st_mild = self._fresh_state(scene_active=False, cast=('苏婉青',))

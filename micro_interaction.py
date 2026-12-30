@@ -545,10 +545,15 @@ def build_micro_beat_prompt(
     mem_store: dict | None = None,
 ) -> tuple[str, str]:
     """Construct ultra-lightweight, zero-secret System 1 prompt for 1-2s fast reaction."""
+    import injection_core as ic_mb
     cast_lines = []
     for name in cast:
         sh = (stage_hints or {}).get(name, '') if isinstance(stage_hints, dict) else ''
-        anchor = _voice_anchor_for_state(name, state, stage_hint=sh, defense_intact=(not intimate_active), channel='live')
+        if name in save_store.HEROINES:
+            char_def_intact = (not intimate_active) and bool(ic_mb.evaluate_heroine_defense_state(state, name)['defense_intact'])
+        else:
+            char_def_intact = not intimate_active
+        anchor = _voice_anchor_for_state(name, state, stage_hint=sh, defense_intact=char_def_intact, channel='live')
         cast_lines.append(f'- {name}：{anchor}')
     secret_rule, unlocked_notes = _build_secret_guard_clause(root, secrets_unlocked)
     sys_prompt = (
@@ -558,7 +563,7 @@ def build_micro_beat_prompt(
         '2. 最多输出 1～2 条短句（总计 ≤ 90 字），绝不替玩家做决定、绝不推进场景转场、绝不发生亲密越界升级。\n'
         '3. speaker 只能是在场人物或空串（narration），严禁代写徐志北台词，[dialogue] 只写纯口语不加外层引号或动作旁白。\n'
         '4. 严守称谓辈分铁律（徐念薇为二姐/养姐非妹妹，禁喊志北哥哥或自称妹妹/小妹）、各自驻地锁（苏婉青常住市中心顶层公寓非主宅）、'
-        f'未破防前严禁越界暧昧或打破防线、{secret_rule}。\n'
+        f'按 cast_defense 严守各自防线（未破防角色严禁越界暧昧，已破防角色在日常态亦不代做亲密升级）、{secret_rule}。\n'
         '5. 描写人物穿着/外貌时严格服从 wardrobe_brief，禁止回退已褪去或未穿戴的衣物。\n'
         '6. 若玩家请求实质越界/交易/移动，将 hint_escalate 设为 true 并给出 1 句自然停顿提示。'
     )
@@ -569,7 +574,7 @@ def build_micro_beat_prompt(
         'location': location,
         'present_cast': cast_lines or ['当前独处'],
         'defense_and_boundary': {
-            'scene_mode': '亲密中' if intimate_active else '未破防',
+            'scene_mode': '亲密进行态' if intimate_active else '日常相处态',
             'cast_defense': dict(defense_hints) if isinstance(defense_hints, dict) else {},
             **({'cast_stage': dict(stage_hints)} if isinstance(stage_hints, dict) and stage_hints else {}),
             **({'hidden_atmosphere': dict(hidden_hints)} if isinstance(hidden_hints, dict) and hidden_hints else {}),

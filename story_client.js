@@ -4488,6 +4488,14 @@
     return sp;
   }
 
+  function isHeroineClimaxEdged(who, orgasmVal, w = snapshot?.world, spOverride = undefined) {
+    const sp = spOverride !== undefined ? spOverride : (w === snapshot?.world ? getShadowPhysiology() : null);
+    const heldTargets = (sp && Array.isArray(sp.climax_held_targets))
+      ? sp.climax_held_targets
+      : (Array.isArray(w?.intimate?.climax_held_targets) ? w.intimate.climax_held_targets : []);
+    return Boolean(heldTargets.includes(who) || Number(orgasmVal || 0) >= 99);
+  }
+
   function getLiveCharStats(name, { ignoreShadow = false } = {}) {
     const w = snapshot?.world;
     if (!w || !name || !PEOPLE.includes(name)) return null;
@@ -5766,10 +5774,7 @@
       const depravity = Math.max(0, Math.min(100, Number(cStats.depravity) || 0));
       const orgasm = Math.max(0, Math.min(100, Number(cStats.orgasm) || 0));
       const wetness = Math.max(0, Math.min(100, Number(cStats.wetness) || 0));
-      const heldArrGal = (spGal && Array.isArray(spGal.climax_held_targets))
-        ? spGal.climax_held_targets
-        : (Array.isArray(im.climax_held_targets) ? im.climax_held_targets : []);
-      const isEdgedGal = Boolean(heldArrGal.includes(hero) || orgasm >= 99);
+      const isEdgedGal = isHeroineClimaxEdged(hero, orgasm, w, spGal);
       const showOrgasmSlot = Boolean(galSceneActive && (orgasm >= 40 || isEdgedGal));
       const useDesire = Boolean(!showOrgasmSlot && (galSceneActive || desire > depravity));
       const secVal = showOrgasmSlot ? (isEdgedGal ? 99 : orgasm) : (useDesire ? desire : depravity);
@@ -7381,15 +7386,12 @@
 
     const spIc = getShadowPhysiology();
     const isShadowIc = Boolean(spIc && spIc.estimated);
-    const heldTargets = (isShadowIc && Array.isArray(spIc.climax_held_targets))
-      ? spIc.climax_held_targets
-      : (Array.isArray(w?.intimate?.climax_held_targets) ? w.intimate.climax_held_targets : []);
-    const isEdged = heldTargets.includes(who) || Number(st.orgasm || 0) >= 95;
+    const isEdged = isHeroineClimaxEdged(who, st.orgasm, w, isShadowIc ? spIc : null);
     const hostPhys = w?.intimate?.host_phys || {};
     const hostVigor = Number(hostPhys.vigor ?? 100);
     const hostDesire = (isShadowIc && isFiniteNum(spIc.host_desire)) ? Number(spIc.host_desire) : Number(hostPhys.desire ?? 0);
     const hostClimax = (isShadowIc && isFiniteNum(spIc.host_climax)) ? Number(spIc.host_climax) : Number(hostPhys.climax ?? 0);
-    const hostEdge = Number(hostPhys.edging_streak ?? 0);
+    const hostEdge = (isShadowIc && isFiniteNum(spIc.host_edging_streak)) ? Number(spIc.host_edging_streak) : Number(hostPhys.edging_streak ?? 0);
     const hostRef = (isShadowIc && isFiniteNum(spIc.host_refractory)) ? Number(spIc.host_refractory) : Number(hostPhys.refractory ?? 0);
     const sessOrgs = (isShadowIc && spIc.session_orgasms && isFiniteNum(spIc.session_orgasms[who]))
       ? Number(spIc.session_orgasms[who])
@@ -7534,7 +7536,8 @@
     const desPillEl = node('span', 'ic-vital-pill ' + (st.desire >= 80 ? 'is-edge' : 'is-desire') + shadowCls, desLabel);
     const wetTextIc = heroineWet >= 80 ? `湿润 ${heroineWet}% 泛滥` : (heroineWet < 25 ? `湿润 ${heroineWet}% 干涩` : `湿润 ${heroineWet}%`);
     const wetPillEl = node('span', 'ic-vital-pill ' + (heroineWet >= 75 ? 'is-desire' : 'is-wet') + shadowCls, wetTextIc);
-    const orgPillEl = node('span', 'ic-vital-pill ' + (isEdged ? 'is-edge' : 'is-orgasm') + shadowCls, isEdged ? '99% · 临界悬停' : `高潮 ${st.orgasm}%`);
+    const orgNearEdge = !isEdged && Number(st.orgasm || 0) >= 90;
+    const orgPillEl = node('span', 'ic-vital-pill ' + ((isEdged || orgNearEdge) ? 'is-edge' : 'is-orgasm') + shadowCls, isEdged ? '99% · 临界悬停' : `高潮 ${st.orgasm}%`);
     if (isShadowIc) {
       desPillEl.title = '连拍实时生理推演（落印封箱时由结算权威校准）';
       wetPillEl.title = '连拍实时生理推演（落印封箱时由结算权威校准）';
@@ -15387,6 +15390,20 @@
     const budgetVal = pg ? Number(pg.item_budget ?? 0) : budgetCap;
     const sg = staminaGuard(w);
     const hp = w?.intimate?.host_phys || {};
+    const spHost = (w === snapshot?.world) ? getShadowPhysiology() : null;
+    const isShadowHost = Boolean(spHost && spHost.estimated);
+    const liveHostDes = (isShadowHost && isFiniteNum(spHost.host_desire))
+      ? Math.max(0, Math.min(100, Number(spHost.host_desire)))
+      : (Number.isFinite(Number(hp.desire)) ? Number(hp.desire) : 0);
+    const liveHostClx = (isShadowHost && isFiniteNum(spHost.host_climax))
+      ? Math.max(0, Math.min(100, Number(spHost.host_climax)))
+      : (Number.isFinite(Number(hp.climax)) ? Number(hp.climax) : 0);
+    const liveHostRef = (isShadowHost && isFiniteNum(spHost.host_refractory))
+      ? Math.max(0, Math.min(2, Number(spHost.host_refractory)))
+      : (Number.isFinite(Number(hp.refractory)) ? Number(hp.refractory) : 0);
+    const liveHostEdge = (isShadowHost && isFiniteNum(spHost.host_edging_streak))
+      ? Math.max(0, Number(spHost.host_edging_streak))
+      : Number(hp.edging_streak ?? 0);
     const expVal = host.stats['经验值']?.num ?? 0;
     const readyPassives = [];
     if (Array.isArray(w.passive_tiers) && w.passive_tiers.length) {
@@ -15404,10 +15421,11 @@
       staminaMax,
       endureLevel: Number(pg?.host_endure_level || 0),
       vigor: Number.isFinite(Number(hp.vigor)) ? Number(hp.vigor) : sg.vigor,
-      desire: Number.isFinite(Number(hp.desire)) ? Number(hp.desire) : 0,
-      climax: Number.isFinite(Number(hp.climax)) ? Number(hp.climax) : 0,
-      refractory: Number.isFinite(Number(hp.refractory)) ? Number(hp.refractory) : 0,
-      edgingStreak: Number(hp.edging_streak ?? 0),
+      desire: liveHostDes,
+      climax: liveHostClx,
+      refractory: liveHostRef,
+      edgingStreak: liveHostEdge,
+      isShadowLive: isShadowHost,
       budget: budgetVal,
       budgetCap,
       budgetCapMax: Math.max(budgetCap, Number(pg?.item_budget_cap_max ?? 500) || 500),
@@ -15432,7 +15450,7 @@
     const host = panels['系统宿主'] || { stats: {}, ordered: [] };
     const pg = w.progression;
     const hostGuideCtx = buildHostGuideCtx(w, panels);
-    const { stamina: staminaVal, staminaMax, endureLevel: hostEndureLv, vigor: vigorVal, desire: desireVal, climax: climaxVal, refractory: refVal, budget: budgetVal, budgetCap, exp: expVal, sg } = hostGuideCtx;
+    const { stamina: staminaVal, staminaMax, endureLevel: hostEndureLv, vigor: vigorVal, desire: desireVal, climax: climaxVal, refractory: refVal, edgingStreak: edgeVal, isShadowLive: hostShadowLive, budget: budgetVal, budgetCap, exp: expVal, sg } = hostGuideCtx;
 
     // 1. Hero Identity Card
     const hero = node('section', 'host-hero-card');
@@ -15464,15 +15482,22 @@
     if (secUnlockedList.length > 0) {
       pills.append(node('span', 'meta-chip', '暗线 ' + secUnlockedList.length));
     }
+    if (hostShadowLive) {
+      const shChip = node('span', 'meta-chip', '连拍推演中');
+      shChip.title = '当前宿主欲望与射精临界已叠加连拍实时推演（落印封箱时权威校准）';
+      pills.append(shChip);
+    }
     idBox.append(pills);
     hero.append(av, idBox);
     pane.append(hero);
 
     // 2. Dual SVG Vitals Gauge Card
-    const edgeVal = Number(w?.intimate?.host_phys?.edging_streak || 0);
-    const desireTag = (desireVal >= 85 && edgeVal > 0) ? (' · 控场' + edgeVal + '轮') : (desireVal >= 85 ? ' · 欲火高炽' : (desireVal >= 60 ? ' · 灼烫' : ''));
+    const desireTag = desireVal >= 85 ? ' · 欲火高炽' : (desireVal >= 60 ? ' · 灼烫' : '');
     const vigorTag = sg.active ? (' · 护底' + sg.floor) : (vigorVal < 15 ? ' · 见底' : '');
-    const climaxTag = climaxVal >= 100 ? ' · 待决' : (climaxVal >= 80 ? ' · 临射' : (refVal > 0 ? ' · 不应期' : ''));
+    const climaxTag = climaxVal >= 100 ? ' · 待决'
+      : (climaxVal >= 80 && edgeVal >= 3 ? (' · 极限控场' + edgeVal + '轮')
+        : (climaxVal >= 80 ? (' · 临射' + (edgeVal > 0 ? ('·控场' + edgeVal + '轮') : ''))
+          : (refVal > 0 ? ' · 不应期' : '')));
     const staminaBonus = Math.max(0, staminaMax - 100);
     const toggleHostInspect = key => {
       haptic(8);
@@ -16430,6 +16455,22 @@
       '欲望': 'linear-gradient(90deg, #9f4448, #df7278)',
       '堕落': 'linear-gradient(90deg, #7d4a69, #c484a7)'
     };
+    const spRoster = (w === snapshot?.world && PEOPLE.includes(name)) ? getShadowPhysiology() : null;
+    const hasRosterShadowDes = Boolean(spRoster && spRoster.desire && isFiniteNum(spRoster.desire[name]));
+    const hasRosterShadowOrg = Boolean(spRoster && spRoster.orgasm && isFiniteNum(spRoster.orgasm[name]));
+    const hasRosterShadowWet = Boolean(spRoster && spRoster.wetness && isFiniteNum(spRoster.wetness[name]));
+    const rosterShadowLive = Boolean(hasRosterShadowDes || hasRosterShadowOrg || hasRosterShadowWet);
+    const liveRosterDes = hasRosterShadowDes ? Math.max(0, Math.min(100, Number(spRoster.desire[name]))) : (charPanel.stats['欲望']?.num ?? 0);
+    const liveRosterOrg = hasRosterShadowOrg ? Math.max(0, Math.min(100, Number(spRoster.orgasm[name]))) : (charPanel.stats['高潮']?.num ?? 0);
+    const liveRosterWet = hasRosterShadowWet ? Math.max(0, Math.min(100, Number(spRoster.wetness[name]))) : Number(w?.intimate?.wetness?.[name] || 0);
+    const liveRosterEdged = PEOPLE.includes(name) ? isHeroineClimaxEdged(name, liveRosterOrg, w, spRoster) : false;
+    const liveRosterSatiated = (spRoster && spRoster.afterglow_satiated && typeof spRoster.afterglow_satiated[name] === 'boolean')
+      ? Boolean(spRoster.afterglow_satiated[name] && Number(spRoster.afterglow_turns?.[name] || 0) > 0)
+      : Boolean(w.physiology?.[name]?.satiated);
+    const effectiveRadarStats = hasRosterShadowDes
+      ? { ...charPanel.stats, '欲望': { ...(charPanel.stats['欲望'] || {}), num: liveRosterDes, raw: String(liveRosterDes) } }
+      : charPanel.stats;
+
     const buildCharGuideCtx = (wNow, panelsNow) => {
       const cp = panelsNow?.[name] || charPanel;
       const cBuffs = wNow?.buffs?.[name] || [];
@@ -16438,12 +16479,25 @@
       const dNum = cp.stats['堕落']?.num ?? 0;
       const preg = cp.stats['怀孕']?.bool === true;
       const baseCap = Math.max(0, 100 - Math.floor(dNum * 0.6));
+      const spCtx = (wNow === snapshot?.world && PEOPLE.includes(name)) ? getShadowPhysiology() : null;
+      const desLiveCtx = (spCtx && spCtx.desire && isFiniteNum(spCtx.desire[name]))
+        ? Math.max(0, Math.min(100, Number(spCtx.desire[name])))
+        : (cp.stats['欲望']?.num ?? 0);
+      const basePhysCtx = wNow?.physiology?.[name] || null;
+      const physCtx = (basePhysCtx && spCtx)
+        ? {
+            ...basePhysCtx,
+            satiated: (spCtx.afterglow_satiated && typeof spCtx.afterglow_satiated[name] === 'boolean')
+              ? Boolean(spCtx.afterglow_satiated[name] && Number(spCtx.afterglow_turns?.[name] || 0) > 0)
+              : basePhysCtx.satiated
+          }
+        : basePhysCtx;
       return {
         name,
         aff: cp.stats['好感']?.num ?? 0,
         shame: cp.stats['羞耻']?.num ?? 0,
         stamina: cp.stats['体力']?.num ?? 0,
-        des: cp.stats['欲望']?.num ?? 0,
+        des: desLiveCtx,
         dep: dNum,
         passiveLv: pM ? Number(pM[1]) : 0,
         isPreg: preg,
@@ -16451,7 +16505,7 @@
         hasFluidLock: cBuffs.some(b => isFluidLock(b)),
         control: PEOPLE.includes(name) ? heroineControlValue(wNow, name) : 0,
         relation: wNow?.relation_options?.[name] || {},
-        phys: wNow?.physiology?.[name] || null
+        phys: physCtx
       };
     };
     const charGuideCtx = buildCharGuideCtx(w, panels);
@@ -16490,12 +16544,14 @@
       }
       if (hasRadar) {
         const radarWrap = node('div', 'radar-wrap');
-        radarWrap.append(buildRadarSvg(charPanel.stats, meta.accent));
+        radarWrap.append(buildRadarSvg(effectiveRadarStats, meta.accent));
         statsStage.append(radarWrap);
       }
       if (barItems.length) {
         const grid = node('div', 'char-bars-grid');
         for (const it of barItems) {
+          const effNum = (it.key === '欲望' && hasRosterShadowDes) ? liveRosterDes : it.num;
+          const effRaw = (it.key === '欲望' && hasRosterShadowDes) ? String(liveRosterDes) : it.raw;
           const hasGuide = Boolean(STAT_GUIDE.char[it.key]);
           const iKey = 'char:' + it.key + ':' + name;
           const isInsp = hubInspectorState?.key === iKey;
@@ -16510,12 +16566,12 @@
           const lblWrap = node('span', 'char-bar-label');
           lblWrap.append(node('span', '', it.key));
           if (hasGuide) lblWrap.append(node('span', 'stat-info-dot', 'ⓘ'));
-          top.append(lblWrap, node('b', '', it.raw));
+          top.append(lblWrap, node('b', '', effRaw));
           const isDep = it.key === '堕落';
           const isShame = it.key === '羞耻';
           const track = node('div', 'stat-track' + (isDep || isShame ? ' has-ticks' : ''));
           const fill = node('span', 'stat-bar');
-          fill.style.width = Math.max(0, Math.min(100, it.num)) + '%';
+          fill.style.width = Math.max(0, Math.min(100, effNum)) + '%';
           fill.style.background = barMeta[it.key];
           track.append(fill);
           if (isDep) {
@@ -16568,7 +16624,10 @@
     if (chipItems.length || phys) {
       const chips = node('div', 'status-chip-row');
       for (const it of chipItems) {
-        const display = it.bool === true ? '是' : it.bool === false ? '否' : it.raw;
+        let display = it.bool === true ? '是' : it.bool === false ? '否' : it.raw;
+        if (it.key === '高潮' && PEOPLE.includes(name)) {
+          display = liveRosterEdged ? '99% · 悬停' : (liveRosterOrg + '%');
+        }
         chips.append(mkStatusChip(it.key, it.key, display));
       }
       if (phys) {
@@ -16580,16 +16639,22 @@
         }
         const known = { none: '无已知迹象', observed: '尚未确认', confirmed: '已确认' };
         chips.append(mkStatusChip('孕育状态', '孕育状态', known[phys.pregnancy_stage] || known.none));
-        if (Number(phys.unrelieved_streak) > 0 && !phys.satiated) {
+        if (Number(phys.unrelieved_streak) > 0 && !liveRosterSatiated) {
           chips.append(mkStatusChip('连续投入', '连续投入', phys.unrelieved_streak + ' 拍'));
-        } else if (phys.satiated) {
+        } else if (liveRosterSatiated) {
           chips.append(mkStatusChip('高潮', '绝顶饱足', '余温缓流'));
         }
       }
-      const wetVal = Number(w?.intimate?.wetness?.[name] || 0);
-      if (PEOPLE.includes(name) && (wetVal >= 20 || w?.intimate?.scene_active)) {
+      const wetVal = liveRosterWet;
+      if (PEOPLE.includes(name) && (wetVal >= 20 || isIntimateActive(w))) {
         const wetLbl = wetVal >= 80 ? '泛滥湿透' : (wetVal >= 50 ? '明显泛水' : (wetVal >= 20 ? '微微濡湿' : '干爽平静'));
         chips.append(mkStatusChip('生理湿润', '生理湿润', wetLbl + ' (' + wetVal + ')'));
+      }
+      if (rosterShadowLive) {
+        const rShChip = node('span', 'status-chip');
+        rShChip.title = '当前欲望/高潮/湿润已叠加连拍实时推演（落印封箱时权威校准）';
+        rShChip.append(node('span', '', '实时推演'), node('b', '', '连拍中'));
+        chips.append(rShChip);
       }
       if (phys) chips.append(physiologyDetails(name));
       body.append(chips);
@@ -21729,6 +21794,7 @@
         prog: w.progression,
         physiology: w.physiology,
         intimate: w.intimate,
+        shadowPhys: (w === snapshot?.world) ? getShadowPhysiology() : null,
         host_charm_tier: w.host_charm_tier,
         visual_assets: w.visual_assets
       } : null
@@ -24492,7 +24558,11 @@
           confirm: 'undo_last_turn',
           request_id: reqId
         });
-        if (res?.mode === 'cluster_pop') intentionalEpochSwitch = false;
+        if (res?.mode === 'cluster_pop') {
+          intentionalEpochSwitch = false;
+          intimateConsoleState.cueId = '';
+          intimateConsoleState.outfitHookId = '';
+        }
         restoredInput = String(res?.restored_input || '').trim();
         undoneOk = true;
         if ($('undoConfirmDialog')?.open) closeSheetDialog($('undoConfirmDialog'));
