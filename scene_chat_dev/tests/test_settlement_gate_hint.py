@@ -102,18 +102,25 @@ class GateHintTests(unittest.TestCase):
         self.assertEqual(sc.build_gate_hint(self._state(40, 0, 0, 70, 0, 39), ['苏婉青'])['苏婉青']['高潮段'], '低')
         self.assertEqual(sc.build_gate_hint(self._state(40, 0, 0, 70, 0, 40), ['苏婉青'])['苏婉青']['高潮段'], '中')
         self.assertEqual(sc.build_gate_hint(self._state(40, 0, 0, 70, 0, 80), ['苏婉青'])['苏婉青']['高潮段'], '临界')
-        # 堕落段 & 阶梯锁（纯中文零数字）
-        self.assertEqual(sc.build_gate_hint(self._state(40, 24, 0, 70, 0, 0, 30), ['苏婉青'])['苏婉青']['堕落段'], '初裂')
-        self.assertEqual(sc.build_gate_hint(self._state(40, 24, 0, 70, 0, 0, 30), ['苏婉青'])['苏婉青']['阶梯锁'], '一阶正常')
-        self.assertEqual(sc.build_gate_hint(self._state(40, 25, 0, 70, 0, 0, 30), ['苏婉青'])['苏婉青']['阶梯锁'], '一阶临锁待破')
+        # 堕落段 & 阶梯锁（纯中文零数字；临锁窗为 dep >= cap - 8）
+        self.assertEqual(sc.build_gate_hint(self._state(40, 21, 0, 70, 0, 0, 30), ['苏婉青'])['苏婉青']['堕落段'], '初裂')
+        self.assertEqual(sc.build_gate_hint(self._state(40, 21, 0, 70, 0, 0, 30), ['苏婉青'])['苏婉青']['阶梯锁'], '一阶正常')
+        self.assertEqual(sc.build_gate_hint(self._state(40, 22, 0, 70, 0, 0, 30), ['苏婉青'])['苏婉青']['阶梯锁'], '一阶临锁待破')
         self.assertEqual(sc.build_gate_hint(self._state(40, 30, 0, 70, 0, 0, 60), ['苏婉青'])['苏婉青']['堕落段'], '松动')
-        self.assertEqual(sc.build_gate_hint(self._state(40, 54, 0, 70, 0, 0, 60), ['苏婉青'])['苏婉青']['阶梯锁'], '二阶正常')
-        self.assertEqual(sc.build_gate_hint(self._state(40, 55, 0, 70, 0, 0, 60), ['苏婉青'])['苏婉青']['阶梯锁'], '二阶临锁待破')
+        self.assertEqual(sc.build_gate_hint(self._state(40, 51, 0, 70, 0, 0, 60), ['苏婉青'])['苏婉青']['阶梯锁'], '二阶正常')
+        self.assertEqual(sc.build_gate_hint(self._state(40, 52, 0, 70, 0, 0, 60), ['苏婉青'])['苏婉青']['阶梯锁'], '二阶临锁待破')
         self.assertEqual(sc.build_gate_hint(self._state(40, 60, 0, 70, 0, 0, 90), ['苏婉青'])['苏婉青']['堕落段'], '沉沦')
-        self.assertEqual(sc.build_gate_hint(self._state(40, 84, 0, 70, 0, 0, 90), ['苏婉青'])['苏婉青']['阶梯锁'], '三阶正常')
-        self.assertEqual(sc.build_gate_hint(self._state(40, 85, 0, 70, 0, 0, 90), ['苏婉青'])['苏婉青']['阶梯锁'], '三阶临锁待破')
+        self.assertEqual(sc.build_gate_hint(self._state(40, 81, 0, 70, 0, 0, 90), ['苏婉青'])['苏婉青']['阶梯锁'], '三阶正常')
+        self.assertEqual(sc.build_gate_hint(self._state(40, 82, 0, 70, 0, 0, 90), ['苏婉青'])['苏婉青']['阶梯锁'], '三阶临锁待破')
         self.assertEqual(sc.build_gate_hint(self._state(40, 90, 0, 70, 0, 0, 100), ['苏婉青'])['苏婉青']['堕落段'], '深渊')
         self.assertEqual(sc.build_gate_hint(self._state(40, 90, 0, 70, 0, 0, 100), ['苏婉青'])['苏婉青']['阶梯锁'], '满顶')
+        # 按需破欲闸门（纯中文零数字，随魅力/堕落动态对齐 bt_floor）
+        st_bt = self._state(40, 90, 0, 50, 52, 0, 100)
+        st_bt['panels'].setdefault('系统宿主', {})['魅力'] = 95
+        self.assertEqual(sc.build_gate_hint(st_bt, ['苏婉青'])['苏婉青'].get('破欲'), '魅力压迫可破')
+        st_bt_hi = self._state(40, 90, 0, 50, 68, 0, 100)
+        st_bt_hi['panels'].setdefault('系统宿主', {})['魅力'] = 95
+        self.assertEqual(sc.build_gate_hint(st_bt_hi, ['苏婉青'])['苏婉青'].get('破欲'), '压迫/羞辱皆可')
         self.assertEqual(sc.build_gate_hint(self._state(40, 9, 0, 90), ['苏婉青'])['苏婉青']['防线'], '高墙')
         self.assertEqual(sc.build_gate_hint(self._state(40, 10, 0, 90), ['苏婉青'])['苏婉青']['防线'], '松动')
         self.assertEqual(sc.build_gate_hint(self._state(40, 0, 0, 89), ['苏婉青'])['苏婉青']['防线'], '松动')

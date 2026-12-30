@@ -130,10 +130,19 @@ class PassiveSkillsGrowthOverhaulTests(unittest.TestCase):
         self.assertTrue(sync4, 'Lv.4 natural sync agreement in locked_private must unlock synced climax at >=65')
         self.assertEqual(partners4, ['沈知韫'])
 
-        # Micro-beat & phone Lv.3 mid-softening tier check in story_service.py source
+        # Micro-beat & phone Lv.3/Lv.4 defense evaluation wired through single-source evaluate_heroine_defense_state
         svc_src = (ROOT / 'story_service.py').read_text(encoding='utf-8')
-        self.assertIn('心防已显松动', svc_src)
-        self.assertIn('_ph_pas >= 3 and _ph_sha < 60', svc_src)
+        self.assertIn('evaluate_heroine_defense_state', svc_src)
+        st_lv3 = save_store.default_state()
+        st_lv3['panels']['苏婉青'].update({'被动': 3, '羞耻': 70, '堕落': 0, '好感': 40, '欲望': 10})
+        def_lv3 = ic.evaluate_heroine_defense_state(st_lv3, '苏婉青')
+        self.assertIn('心防已显松动', def_lv3['micro_hint'])
+        self.assertFalse(def_lv3['defense_intact'])
+        st_lv4 = save_store.default_state()
+        st_lv4['panels']['苏婉青'].update({'被动': 4, '羞耻': 60, '堕落': 0, '好感': 40, '欲望': 10})
+        def_lv4 = ic.evaluate_heroine_defense_state(st_lv4, '苏婉青')
+        self.assertIn('防线已松动', def_lv4['micro_hint'])
+        self.assertFalse(def_lv4['defense_intact'])
 
     # 3. stealth_cover reduces thin_wall noise_risk by 25% + natural _protect_annotation never clears VIGILANCE_01
     def test_03_stealth_cover_noise_reduction_and_natural_annotation(self):

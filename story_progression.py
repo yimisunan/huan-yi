@@ -6355,7 +6355,8 @@ def _relation_facts(messages, room, building, facts):
         text = re.sub(r'“[^”]*”|「[^」]*」|"[^"]*"|\[[^\]]*\]|<[^>]*>', '', text)
         for part in re.finditer(r'[^。；;！？!?\n]+',text):
             clause = part[0].strip()
-            if re.search(r'假如|如果|要是|听说|传闻|转述|想象|猜测|据说|梦见|似乎|也许|以为|可能|打算|准备|计划|想起|昨天|当年|照片|假装|并未|没有|没见|未曾|不曾|尚未|差点|险些|并不|不想|不愿|说过|声称|要不要',clause):
+            tail_punct = text[part.end():part.end() + 3]
+            if re.search(r'假如|如果|要是|听说|传闻|转述|想象|猜测|据说|梦见|似乎|也许|以为|可能|打算|准备|计划|想起|昨天|当年|照片|假装|并未|没有|没见|未曾|不曾|尚未|差点|险些|并不|不想(?!忍|再忍)|不愿|说过|声称|要不要',clause):
                 continue
             def add(tag, who, topic='', observer=''):
                 facts.append(dict(order=len(facts), message_index=index, offset=part.start(), evidence=clause[:160],
@@ -6408,11 +6409,11 @@ def _relation_facts(messages, room, building, facts):
             who = speaker if kind == 'dialogue' else subjects[0] if len(subjects)==1 else speaker
             if who not in room or who not in save_store.HEROINES or any(h != who for h in subjects):
                 continue
-            if kind == 'dialogue' and ('？' in text or '?' in text or clause.endswith(('吗','么','呢'))):
+            if kind == 'dialogue' and (bool(re.match(r'[！!]*[？?]', tail_punct)) or '？' in clause or '?' in clause or clause.endswith(('吗','么','呢'))):
                 continue
             dlg_body = re.sub(r'^(?:徐志北|志北|阿北|小叔|弟弟)[，,、\s]+', '', clause) if kind == 'dialogue' else clause
             if kind == 'dialogue' and not (
-                re.match(r'我|请|让|这次|别|给|今天|那件|关于|刚才|谢谢你|可以|愿意|你|现在|把门|锁上门|反锁|今晚|此刻|过来|来吧|继续|快|由我|换我', dlg_body)
+                re.match(r'我|请|让|这次|别|给|今天|那件|关于|刚才|谢谢你|可以|愿意|你|现在|把门|锁上门|反锁|门|锁|关门|关灯|今晚|此刻|过来|进来|留下|靠近|来吧|继续|快|由我|换我|亲我|吻我|抱我|抱紧|碰我|要我|想要|随你|都听|不忍|不想忍|忍不住|听我的|闭眼', dlg_body)
                 or (who == '苏婉青' and re.match(r'其实|不瞒|实话|说实话|老实说|徐承邺|承邺|他|这|往后|以后', dlg_body))
             ):
                 continue
@@ -6461,17 +6462,18 @@ def _relation_facts(messages, room, building, facts):
                 if (
                     kind == 'dialogue'
                     and not re.search(
-                        r'拒绝|不敢|不想(?:吻|亲|碰|要|继续|做|来)|不愿|不要(?:碰|吻|亲|继续|这样|过来|靠近)|'
-                        r'别(?:碰|吻|亲|过来|靠近|这样|再[碰摸吻按])|停止|停下|住手|放开|滚|被迫|勉强|醉|害怕|被要求|'
-                        r'无意识|反射|以后会|将来|希望|下次再|明天再|改天|开玩笑|骗你',
+                        r'拒绝|不敢|不是|才不|哪有|绝不|不会|休想|不想(?:吻|亲|碰|要|继续|做|来)|不愿|不要(?:碰|吻|亲|继续|这样|过来|靠近|进来|抱|留)|'
+                        r'别(?:碰|吻|亲|过来|靠近|这样|进来|抱|留|要|听|再[碰摸吻按])|停止|停下|住手|放开|滚|被迫|勉强|醉|害怕|被要求|'
+                        r'无意识|反射|以后会|将来|希望|下次再|明天再|改天|开玩笑|骗你|如果|要是|假如|倘若|怎么可能|哪可能|难道',
                         dlg_body,
                     )
                     and (
                         re.fullmatch(r'(?:我想吻你|让我来吻你|请吻我|这次让我来带|我想试试换个节奏|我来引导你)(?:吧|啊)?', dlg_body)
                         or re.search(
-                            r'(?:我想|我要|让我|请|现在就|过来|快|继续).{0,8}(?:吻你|吻我|亲我|碰我|抱我|要我|占有我|进来|更深|做吧)'
-                            r'|(?:把门(?:反锁|锁上)|锁上门).{0,12}(?:碰我|吻我|要我|过来|留下来|别走)'
-                            r'|(?:这次|今晚|现在)?(?:让我来带|我来带|我来引导你|我想试试换个节奏|由我来|换我来|别停|别松开|别克制了|我不想忍了|忍不住了)'
+                            r'(?:我想|我要|让我|请|现在就|过来|快|继续).{0,8}(?:吻你|吻我|亲我|碰我|抱我|要我|占有我|更深|做吧)'
+                            r'|(?:门(?:已经)?(?:锁|反锁)好了|把门(?:反锁|锁上)|锁上门|关灯吧?).{0,12}(?:碰我|吻我|要我|过来|进来|留下来|别走|抱我|亲我)'
+                            r'|(?:这次|今晚|现在)?(?:让我来带|我来带|我来引导你|我想试试换个节奏|(?:由我来|换我来)(?:带|主导|主动|吻|亲|碰|上|坐|侍奉)|这次听我的.{0,6}(?:吻|亲|碰|抱|来|做|别动|闭眼)|别停|别松开|别克制了|我不想忍了|不想再忍了|(?:对|看着)你.{0,6}忍不住了|(?:实在)?忍不住了.{0,8}(?:吻|亲|碰|抱|要|想你|想要你))'
+                            r'|(?:(?:今晚|今夜|别走了[，,]?)?留下来陪我|今晚留下来|过来吻我|过来抱我|抱紧我|吻我吧|亲我吧|碰我吧|想要你|(?:你|快)?进来吧.{0,6}(?:把门|锁上|反锁|抱我|吻我|碰我))'
                             r'|我要你(?:现在|今晚|此刻|留下来|碰我|吻我|抱我)',
                             dlg_body,
                         )
@@ -6647,14 +6649,16 @@ def _active_initiative(row, target):
         return False
     if row['kind'] == 'request':
         return True
-    if row['kind'] != 'touch' or not row.get('eligible'):
+    if row['kind'] != 'touch':
+        return False
+    if not row.get('eligible') and row.get('stim') != 'reciprocal':
         return False
     ev = str(row.get('evidence') or '')
     if re.search(r'被迫|勉强|害怕|无意识|醉|反射|下意识|挣扎|推开|阻止|拒绝|制止|拦住|被要求|避开|挣脱|不许|扶稳|搀扶|支撑|站稳|把脉|包扎|失足|没站稳|跌进|撞进|险些|差点', ev):
         return False
     return bool(
         row.get('stim') == 'reciprocal'
-        or re.search(r'主动|率先|反过来|牵起|引着|自己伸手|踮脚|俯身|仰头|跨坐|反手|拽着|勾住|捧住|拉过|迎上|吻住|吻上|亲吻|坐进', ev)
+        or re.search(r'主动|率先|反过来|牵起|引着|自己伸手|踮脚|俯身|仰头|跨坐|反手|拽着|勾住|捧住|拉过|迎上|吻住|吻上|亲吻|坐进|解开|褪下|脱下|拉下|滑下|贴进|扑进|环住|锁上门|反锁|落锁', ev)
     )
 
 
@@ -6721,13 +6725,30 @@ def _gate_relations(engine, grouped, facts, state, category, intimate, notes, *,
         cap = mech['depravity_unlocked_caps'][name]
         normal = sum(engine._event_param(f'DEPRAVITY_{n:02d}', 'base_delta_01') for n in (1,2,3,7,8,9,10)
                      if engine._event_tag(f'DEPRAVITY_{n:02d}') in dep)
+        priv_gr = str(((state.get('intimate') or {}).get('privacy')) or 'open_public')
+        dep_mode_ok = (category == 'C') or intimate or (category == 'B' and priv_gr == 'locked_private')
+        dep08_tag = engine._event_tag('DEPRAVITY_08')
         for no, threshold in enumerate((30,60,90),4):
             eid = f'DEPRAVITY_{no:02d}'
             tag = engine._event_tag(eid)
-            if tag in dep and (name not in initiated or tipsy_any_gr or threshold!=cap or (category!='C' and not intimate)
-                               or panel['堕落']+normal+engine._event_param(eid,'base_delta_01') < cap):
+            if tag not in dep:
+                continue
+            if name not in initiated or heavy_drunk_gr or threshold != cap or not dep_mode_ok:
                 dep.remove(tag)
                 notes.append(dict(scope='depravity',target=name,level='info',text=f'{name} 本拍未满足当前阶梯的清醒主动突破条件'))
+            elif panel['堕落'] + normal + engine._event_param(eid, 'base_delta_01') < cap:
+                dep.remove(tag)
+                if (category == 'C' or intimate) and dep08_tag and dep08_tag not in dep:
+                    dep.append(dep08_tag)
+                    notes.append(dict(
+                        scope='depravity', target=name, level='info',
+                        text=f'{name} 本拍已现清醒主动越界，但距 {cap} 阶梯锁尚有距离：已折算为「{dep08_tag}」渐进推进（暂不提前解封上限）',
+                    ))
+                else:
+                    notes.append(dict(
+                        scope='depravity', target=name, level='info',
+                        text=f'{name} 本拍已现清醒主动越界，但距 {cap} 阶梯锁尚有距离且未进入亲密/C档，暂不提前解封上限',
+                    ))
         if not coy_ok:
             aff[:] = [tag for tag in aff if tag != coy_tag]
         if rejected or tipsy_any_gr:
@@ -6800,7 +6821,7 @@ def _ds_tag_budget_trim(engine, target, tags, notes, *, axis_limit=2, total_limi
 
 
 def _weaken_b_grade_c(engine, admitted, ev_grades, target, notes):
-    """v2 · P1-5：仅靠引用句兜底命中（B 级）的 C烈度 降一档并记 warn note。"""
+    """v2 · P1-5：仅靠引用句兜底命中（B 级）的 C烈度 降一档并记 warn note；最低档 C烈度_轻度 保留不归零。"""
     c_order = [engine._event_tag('SHAME_01'), engine._event_tag('SHAME_02'),
                engine._event_tag('SHAME_03'), engine._event_tag('SHAME_04')]
     fixed = []
@@ -6809,35 +6830,58 @@ def _weaken_b_grade_c(engine, admitted, ev_grades, target, notes):
             idx = c_order.index(t)
             if idx > 0:
                 fixed.append(c_order[idx - 1])
-            notes.append(dict(scope='evidence', target=target, level='warn',
-                              text=f'{target} 「{t}」仅靠引用句兜底命中，证据偏弱：按降一档结算'))
+                notes.append(dict(scope='evidence', target=target, level='warn',
+                                  text=f'{target} 「{t}」仅靠引用句兜底命中，证据偏弱：按降一档结算'))
+            else:
+                fixed.append(t)
+                notes.append(dict(scope='evidence', target=target, level='info',
+                                  text=f'{target} 「{t}」经正文引用句复核，保留最低档结算'))
             continue
         fixed.append(t)
-    return fixed
+    return list(dict.fromkeys(fixed))
 
 
-def _cap_turn_tags(engine, grouped, admit_grades, notes, limit=6):
-    """v2 · P1（§5.6）：同一女主每回合原始标签 ≤6，超出按「主动破锁里程碑 > 命中事实表(A) > 引用句兜底(B)」保留。"""
+def _cap_turn_tags(engine, grouped, admit_grades, notes, limit=8):
+    """同一女主每回合原始标签上限控制：里程碑及其配套破锁堕落标签豁免优先，其余按 Grade A > Grade B 且四组轮转保底，避免 ds_events 垫底牺牲。"""
     groups = ('shame_events', 'affection_events', 'depravity_events', 'ds_events')
-    unlock_tags = {engine._event_tag(f'DEPRAVITY_{n:02d}') for n in (4, 5, 6)}
+    dep_unlock_tags = {engine._event_tag(f'DEPRAVITY_{n:02d}') for n in (4, 5, 6)}
+    milestone_keys = {
+        ('depravity_events', t) for t in dep_unlock_tags
+    } | {
+        ('shame_events', engine._event_tag(eid)) for eid in ('SHAME_05', 'SHAME_06', 'SHAME_07')
+    } | {
+        ('ds_events', engine._event_tag('DS_17')),
+        ('affection_events', engine._event_tag('AFFECTION_08')),
+        ('affection_events', engine._event_tag('AFFECTION_09')),
+    }
     for name in save_store.HEROINES:
         entries = []
-        for g in groups:
-            for t in (grouped.get(g) or {}).get(name) or []:
-                entries.append((g, t))
+        for g_idx, g in enumerate(groups):
+            for s_idx, t in enumerate((grouped.get(g) or {}).get(name) or []):
+                entries.append((g, t, g_idx, s_idx))
         if len(entries) <= limit:
+            continue
+        has_dep_unlock = any(g == 'depravity_events' and t in dep_unlock_tags for g, t, _, _ in entries)
+        def _is_protected(entry):
+            g_e, t_e = entry[0], entry[1]
+            return (g_e, t_e) in milestone_keys or (has_dep_unlock and g_e == 'depravity_events')
+        protected_count = sum(1 for e in entries if _is_protected(e))
+        eff_limit = max(limit, protected_count)
+        if len(entries) <= eff_limit:
             continue
         order = sorted(
             range(len(entries)),
             key=lambda i: (
-                -1 if (entries[i][0] == 'depravity_events' and entries[i][1] in unlock_tags)
+                -1 if _is_protected(entries[i])
                 else (0 if admit_grades.get((entries[i][0], name, entries[i][1])) == 'A' else 1),
+                entries[i][3],
+                entries[i][2],
                 i,
             ),
         )
-        keep = {entries[i] for i in order[:limit]}
+        keep = {(entries[i][0], entries[i][1]) for i in order[:eff_limit]}
         dropped = []
-        for g, t in entries:
+        for g, t, _, _ in entries:
             if (g, t) in keep:
                 continue
             bucket = (grouped.get(g) or {}).get(name)
@@ -7079,9 +7123,12 @@ _DEP08_YIELD_RE = re.compile(
 )
 _SHAME19_FLIRT_OR_BLUSH_RE = re.compile(
     r'暧昧|撩拨|调侃|调笑|挑逗|语带双关|破冰|试探|压低声音|贴近.{0,4}耳|凑近.{0,6}(?:耳|低声|调笑)|'
-    r'(?:耳尖|耳根|耳后|耳垂|脸颊|双颊|脸上|眼尾|锁骨|脖颈).{0,12}(?:泛红|发红|薄红|薄粉|淡粉|微红|潮红|绯红|红透|红得|滴出血|发烫|发热|染红|漫开|漫上)|'
+    r'(?:耳尖|耳根|耳后|耳垂|耳廓|脸颊|双颊|脸上|眼尾|锁骨|脖颈|颈侧).{0,12}(?:泛红|发红|薄红|薄粉|淡粉|微红|潮红|绯红|红透|红得|滴出血|发烫|发热|染红|漫开|漫上)|'
     r'(?:泛红|薄红|薄粉|羞红|红晕|潮红|绯红)|呼吸(?:骤停|微乱|一乱|一滞|浅薄|急促|发紧|发软)|'
     r'慌忙|窘迫|羞窘|羞恼|咬(?:紧)?下?唇|抿(?:紧|了抿)?唇|心虚|神色微僵|躲闪|'
+    r'视线(?:移开|躲开|避开|闪躲)|避开(?:了)?目光|垂眸(?:躲开|避开)|声线(?:微顿|微哑|发软|发颤)|'
+    r'指尖(?:一紧|发烫|微颤)|心跳(?:漏拍|一乱|骤快)|口是心非|轻嗔|语气软了半拍|'
+    r'别这么看我|别靠这么近|'
     r'(?:领口|肩带|裙摆|衣料|长裙).{0,10}(?:滑开|滑落|溜滑|溜下|下滑|走光|撑出|按住)|'
     r'(?:滑落|溜滑|滑开|歪开).{0,8}(?:肩带|领口|衣领|衣襟)|'
     r'横贴在胸前|春光|黑丝|高跟|腿间|曲线|弧度'
@@ -7182,6 +7229,18 @@ def _admit_tags(engine, tags, target, quote, facts, category, intimate, grade_ou
     )
     _quote_has_stop_words = bool(re.search(r'停下来|停手|住手|放开我|到此为止|不要了|别再?[碰摸吻按]', quote))
     _boundary_stopped_now = bool(_stop_before(facts, target, quote_msg_idx, boundary_only=True))
+    _other_heroines_in_quote = [h for h in save_store.HEROINES if h != target and h in quote]
+    _quote_belongs_to_other_heroine = bool(
+        target in save_store.HEROINES
+        and _other_heroines_in_quote
+        and target not in quote
+        and not (
+            quote_msg_idx is not None
+            and isinstance(messages, list)
+            and 0 <= quote_msg_idx < len(messages)
+            and messages[quote_msg_idx].get('speaker') == target
+        )
+    )
     if (not matched and not interrupted and target in save_store.HEROINES
             and not _boundary_stopped_now
             and not _quote_hit_blocked
@@ -7251,6 +7310,12 @@ def _admit_tags(engine, tags, target, quote, facts, category, intimate, grade_ou
     touch = [r for r in matched if r['kind']=='touch']
     rank = max((r['rank'] for r in touch),default=0)
     limit = 4 if category=='C' else ((2 if category=='B' else 1) if intimate else 0)
+    sig_z_admit = save_store.HEROINE_SIGNATURE_ZONES.get(target)
+    daily_b_sig_ok = bool(
+        category == 'B' and not intimate and sig_z_admit
+        and any(r.get('eligible') and r.get('zone') == sig_z_admit for r in touch)
+    )
+    ds_limit = max(limit, 2) if daily_b_sig_ok else limit
     release = any(engine.release_fact(r) for r in touch)
     levels = [engine._event_tag(f'SHAME_{n:02d}') for n in range(1,5)]
     senses = [engine._event_tag(f'DS_{n:02d}') for n in range(1,4)]
@@ -7272,7 +7337,14 @@ def _admit_tags(engine, tags, target, quote, facts, category, intimate, grade_ou
             if not (moved or _DS05_COOL_RE.search(quote)):
                 continue
         if tag in {engine._event_tag(x) for x in ('DEPRAVITY_04','DEPRAVITY_05','DEPRAVITY_06')}:
-            if not any(_active_initiative(row,target) for row in matched):
+            has_matched_init = any(_active_initiative(row, target) for row in matched)
+            has_scene_init = (
+                not _boundary_stopped_now
+                and not _quote_hit_blocked
+                and not _all_blocked_no_confirmed
+                and any(_active_initiative(row, target) for row in facts if row.get('heroine') == target)
+            )
+            if not (has_matched_init or has_scene_init):
                 continue
         elif tag == engine._event_tag('DEPRAVITY_01'):
             has_oral_touch = any(r.get('zone') == 'oral' or r.get('stim') == 'oral' for r in touch)
@@ -7334,11 +7406,27 @@ def _admit_tags(engine, tags, target, quote, facts, category, intimate, grade_ou
             if xcy_abroad is True and not (engine._has_external_vigilance_channel(quote) or _VIG_CLEANUP_RE.search(quote)):
                 continue
         elif tag in levels:
-            tier = min(rank,limit,levels.index(tag)+1) if rank <= limit else 0
-            if tier:
-                allowed.append(levels[tier-1])
+            if limit <= 0:
+                continue
+            if rank > 0:
+                tier = min(rank, limit, levels.index(tag) + 1)
+                allowed.append(levels[tier - 1])
                 if grade_out is not None:
-                    grade_out[levels[tier-1]] = 'B' if fallback else 'A'
+                    grade_out[levels[tier - 1]] = 'B' if fallback else 'A'
+            elif (levels.index(tag) == 0
+                  and not interrupted
+                  and not _boundary_stopped_now
+                  and not _quote_hit_blocked
+                  and not _all_blocked_no_confirmed
+                  and not _quote_has_stop_words
+                  and not _SHAME19_HARD_NEG_RE.search(quote)
+                  and (any(r['kind'] == 'sense' for r in matched)
+                       or (not _quote_belongs_to_other_heroine
+                           and (_SHAME19_FLIRT_OR_BLUSH_RE.search(quote)
+                                or _DS06_PRESSURE_RE.search(quote))))):
+                allowed.append(levels[0])
+                if grade_out is not None:
+                    grade_out[levels[0]] = 'A' if matched and not fallback else 'B'
             continue
         if tag in senses:
             if not any(r.get('channel')==senses.index(tag)+1 for r in matched):
@@ -7359,17 +7447,26 @@ def _admit_tags(engine, tags, target, quote, facts, category, intimate, grade_ou
             if tag != engine._event_tag('SHAME_05') and not any(engine.internal_release(r) for r in touch):
                 continue
         elif tag in {engine._event_tag('DS_04'),engine._event_tag('HOST_02')}:
-            if not rank or rank > max(1,limit):
+            if not rank:
+                continue
+            host_sig_ok = bool(
+                target == '系统宿主' and category == 'B' and not intimate
+                and any(r.get('eligible') for r in touch)
+            )
+            eff_ds_lim = max(ds_limit, 2) if host_sig_ok else ds_limit
+            if not intimate and category != 'C' and rank > max(1, eff_ds_lim):
                 continue
         elif tag in {engine._event_tag(f'DS_{n}') for n in (14,15,16,17)} | {engine._event_tag('DEPRAVITY_09')}:
             has_peak = any(r['kind']=='peak' for r in matched)
-            if not limit or rank > limit or not (rank or has_peak):
+            org_levels = [engine._event_tag('DS_14'), engine._event_tag('DS_15'), engine._event_tag('DS_16')]
+            eff_org_lim = ds_limit if tag in org_levels else limit
+            if not eff_org_lim or not (rank or has_peak):
                 continue
             if tag in (engine._event_tag('DS_17'),engine._event_tag('DEPRAVITY_09')) and not has_peak:
                 continue
-            org_levels = [engine._event_tag('DS_14'), engine._event_tag('DS_15'), engine._event_tag('DS_16')]
             if tag in org_levels and not has_peak:
-                eff_org_tier = min(org_levels.index(tag) + 1, min(3, max(1, rank)))
+                eff_rank = min(rank, eff_org_lim) if rank else 1
+                eff_org_tier = min(org_levels.index(tag) + 1, min(3, max(1, eff_rank)))
                 clamped_tag = org_levels[eff_org_tier - 1]
                 allowed.append(clamped_tag)
                 if grade_out is not None:
@@ -7410,7 +7507,7 @@ def _admit_tags(engine, tags, target, quote, facts, category, intimate, grade_ou
         elif tag == engine._event_tag('SHAME_19'):
             if _boundary_stopped_now or _SHAME19_HARD_NEG_RE.search(quote):
                 continue
-            if not (touch or any(r['kind'] == 'sense' for r in matched) or _SHAME19_FLIRT_OR_BLUSH_RE.search(quote)):
+            if not (touch or any(r['kind'] == 'sense' for r in matched) or (not _quote_belongs_to_other_heroine and _SHAME19_FLIRT_OR_BLUSH_RE.search(quote))):
                 continue
         elif tag in (engine._event_tag('HOST_09'), engine._event_tag('HOST_10'), engine._event_tag('HOST_11')):
             if _HOST_BIZ_NEG_RE.search(quote) or not _HOST_BIZ_EVIDENCE_RE.search(quote):
@@ -7810,6 +7907,19 @@ def resolution(root,files,body,*,check_memory_consistency=False):
     workload_text='\n'.join(m['text'] for m in body['messages'] if m.get('kind') in ('narration','action'))
     workers, relieved=physical_work(engine,workload_text,present) if kind=='action' else (set(),set())
     tier = value['category']
+    eff_priv_cl = str((scene_state or {}).get('privacy') or intl_now.get('privacy') or 'open_public')
+    if (cluster_beat_count >= 2 and not intimate_mode and not interruption
+            and tier in ('B', 'C')
+            and eff_priv_cl != 'open_public'
+            and '徐承邺' not in present
+            and not any(r['kind'] == 'stop' for r in facts)):
+        has_cluster_intimate_fact = any(
+            r.get('kind') in ('touch', 'peak') and r.get('occurred') and r.get('result') == 'confirmed'
+            and (r.get('kind') == 'peak' or int(r.get('rank') or 0) >= 2 or r.get('zone') in ('oral', 'chest', 'core'))
+            for r in facts
+        )
+        if has_cluster_intimate_fact:
+            intimate_mode = True
     for row in facts:
         if row['kind']=='touch' and row['result']=='confirmed':
             row['eligible'] = engine.permitted_contact(row,tier,intimate_mode)
@@ -7970,17 +8080,27 @@ def resolution(root,files,body,*,check_memory_consistency=False):
                 continue
             # 破锁标签优先置顶，避免在预算裁剪中被普通渐进标签挤掉
             tags = sorted(tags, key=lambda t: 0 if t in dep_unlock_priority_tags else 1)
-        if group=='shame_events' and shame_first_cp_tag in tags:
-            # 由首次内射自动升级 SHAME_06 → SHAME_07；剥离 SHAME_07 防占预算，若未同时报 SHAME_06 则平滑转为 SHAME_06 承接首次派生
-            tags = [t for t in tags if t != shame_first_cp_tag]
-            if shame_reg_cp_tag not in tags:
-                tags.append(shame_reg_cp_tag)
-            soft_adjustments.append(dict(scope='evidence', target=target, level='info',
-                text=f'{target} 引擎派生标签「{shame_first_cp_tag}」改由首次内射自动升级结算，不占模型标签预算'))
+        if group=='shame_events':
+            if shame_first_cp_tag in tags:
+                # 由首次内射自动升级 SHAME_06 → SHAME_07；剥离 SHAME_07 防占预算，若未同时报 SHAME_06 则置顶转为 SHAME_06 承接首次派生
+                tags = [t for t in tags if t != shame_first_cp_tag]
+                if shame_reg_cp_tag not in tags:
+                    tags.insert(0, shame_reg_cp_tag)
+                soft_adjustments.append(dict(scope='evidence', target=target, level='info',
+                    text=f'{target} 引擎派生标签「{shame_first_cp_tag}」改由首次内射自动升级结算，不占模型标签预算'))
+            # 先做 C烈度 最强互斥去重并将内外射/高危里程碑置顶，再进入预算裁剪，防冗余 C烈度 挤掉内射
+            c_lv_pre = [engine._event_tag(f'SHAME_{n:02d}') for n in range(1, 5)]
+            strongest_c_pre = next((t for t in reversed(c_lv_pre) if t in tags), None)
+            if strongest_c_pre is not None:
+                tags = [t for t in tags if t not in c_lv_pre or t == strongest_c_pre]
+            shame_rel_prio = {shame_reg_cp_tag, engine._event_tag('SHAME_05')}
+            shame_hi_prio = {engine._event_tag(eid) for eid in ('SHAME_08', 'SHAME_09', 'SHAME_14', 'SHAME_20')}
+            tags = sorted(tags, key=lambda t: 0 if t in shame_rel_prio else (1 if t == strongest_c_pre else (2 if t in shame_hi_prio else 3)))
         if group == 'ds_events':
             tags = _ds_tag_budget_trim(engine, target, tags, soft_adjustments, axis_limit=2, total_limit=5 if cluster_beat_count >= 3 else 4)
         else:
-            per_group_limit = 3 if (group in ('affection_events', 'depravity_events', 'shame_events') and cluster_beat_count >= 3) else 2
+            has_shame_rel = (group == 'shame_events' and any(t in (shame_reg_cp_tag, engine._event_tag('SHAME_05')) for t in tags))
+            per_group_limit = 3 if (has_shame_rel or (group in ('affection_events', 'depravity_events', 'shame_events') and cluster_beat_count >= 3)) else 2
             tags = _tag_budget_trim(target, tags, soft_adjustments, per_group_limit)
         # P0：先于 _admit_tags 执行临界悬停降级（DS_17 -> DS_16）与 climax_held_targets 登记，避免 DS_17 先被 has_peak 删空导致死链
         if group == 'ds_events' and target in save_store.HEROINES:
@@ -8016,8 +8136,15 @@ def resolution(root,files,body,*,check_memory_consistency=False):
             evidence_grades[target] = 'B'
         elif ev_grades and target in save_store.HEROINES and target not in evidence_grades:
             evidence_grades.setdefault(target, 'A')
-        if not _evidence_matches(event['evidence'],visible_texts,allow_subtext=False):
-            admitted = [t for t in admitted if t!=engine._event_tag('SHAME_19')]
+        if not _evidence_matches(event['evidence'],visible_texts,allow_subtext=True):
+            _has_vis_touch_t = any(
+                r.get('kind') == 'touch' and r.get('occurred') and r.get('heroine') == target
+                for r in facts
+            )
+            _strip_hidden_sh = {engine._event_tag('SHAME_19')}
+            if not _has_vis_touch_t:
+                _strip_hidden_sh.add(engine._event_tag('SHAME_01'))
+            admitted = [t for t in admitted if t not in _strip_hidden_sh]
         if group=='affection_events' and (intl_now['afterglow_window'].get(target) or {}).get('turns'):
             # Afterglow care has a single credit path, even if a generic comfort tag was also submitted.
             if any(r['kind']=='care' and r['heroine']==target for r in facts) or not re.search('安抚|安慰|宽慰|开解',event['evidence']):
@@ -8082,6 +8209,7 @@ def resolution(root,files,body,*,check_memory_consistency=False):
             bucket=grouped['ds_events'].setdefault(row['heroine'],[])
             if ds17_tag not in bucket:
                 bucket.append(ds17_tag)
+            admit_grades[('ds_events', row['heroine'], ds17_tag)] = 'A'
     if rejected_core_events:
         admitted_codes_by_target = {}
         for g_adm, val_adm in grouped.items():
@@ -8125,7 +8253,7 @@ def resolution(root,files,body,*,check_memory_consistency=False):
     coy_eligible_set = set()
     initiated = _gate_relations(engine, grouped, facts, bundle_st, tier, intimate_mode, soft_adjustments,
                                 messages=body['messages'], coy_eligible_out=coy_eligible_set)
-    _cap_turn_tags(engine, grouped, admit_grades, soft_adjustments, limit=8 if cluster_beat_count >= 4 else 6)
+    _cap_turn_tags(engine, grouped, admit_grades, soft_adjustments, limit=10 if cluster_beat_count >= 3 else 8)
     _derive_boundary_events(engine, grouped, facts, soft_adjustments)
     _derive_positive_events(engine, grouped, facts, bundle_st, runtime.get('memory_round'), soft_adjustments)
     consent_states = _derive_consent_states(engine, facts, body['messages'], present, initiated, bundle_st, grouped, yes_claims=consent_claims)
@@ -8518,6 +8646,7 @@ def collect_state_deltas(st_before, st_after, *, intimate_meta=None):
         if new_dc > old_dc:
             notes.append({
                 'kind': 'depravity_unlock',
+                'target': hname,
                 'level': 'milestone',
                 'text': f'🔓 堕落破锁：{hname} 清醒主动突破 {old_dc} → {new_dc} 阶梯锁',
             })
@@ -9981,7 +10110,10 @@ def apply_staged(store,engine,stage,body,files,parsed):
                 sta_cap=88 if is_h_preg else 100
                 ov_patch[hname]['体力']=min(sta_cap,cur_h_sta+sta_gain) if cur_h_sta<sta_cap else cur_h_sta
                 if cur_h_dep<30 and cur_h_des<15:
-                    ov_patch[hname]['羞耻']=min(shame_cap,cur_h_shame+1)
+                    new_ov_shame = min(shame_cap,cur_h_shame+1)
+                    ov_patch[hname]['羞耻']=new_ov_shame
+                    if new_ov_shame > cur_h_shame:
+                        ev_mech_notes.append(f'{hname} 低堕落安稳跨夜：羞耻防线微幅回稳 +1（{cur_h_shame}→{new_ov_shame}）')
             # 堕落抬升或孕期后确保羞耻立即夹紧至 shame_cap
             if '羞耻' not in ov_patch[hname] and cur_h_shame>shame_cap:
                 ov_patch[hname]['羞耻']=shame_cap
@@ -13788,13 +13920,13 @@ def _default_unlock_req_for_grade(grade, category, usage_mode):
             return {'min_biz': 24, 'mode': 'all'}
         if is_daily:
             return {'min_biz': 22, 'min_charm': 76, 'mode': 'any'}
-        return {'min_biz': 28, 'min_max_depravity': 15, 'mode': 'any'}
+        return {'min_biz': 24, 'min_max_depravity': 15, 'mode': 'any'}
     if grade == 'T4':
         if is_covert_or_device:
             return {'min_biz': 45, 'mode': 'all'}
         if is_daily:
             return {'min_biz': 45, 'min_charm': 82, 'mode': 'any'}
-        return {'min_biz': 50, 'min_max_depravity': 28, 'mode': 'any'}
+        return {'min_biz': 45, 'min_max_depravity': 28, 'mode': 'any'}
     return None
 
 

@@ -36,6 +36,17 @@
   const HUD_RING_C = 2 * Math.PI * 14;
   const BIG_RING_C = 2 * Math.PI * 52;
   const INNER_RING_C = 2 * Math.PI * 41;
+  const ATTR_TIERS = Object.freeze({
+    acuteShameActive: 45,
+    depNearLockMargin: 8,
+    desireSubtle: 20,
+    desireWarm: 50,
+    desirePlateau: 60,
+    desireHigh: 70,
+    desireCritical: 80,
+    desireMax: 100
+  });
+  const isFiniteNum = v => v != null && v !== '' && Number.isFinite(Number(v));
 
   const CHAR_META = {
     '徐志北': {
@@ -4184,7 +4195,8 @@
       if (exact) return exact;
     }
 
-    const loc = opts.location || getActiveStageContext(w).location || w?.location || '';
+    const stageCtxP = getActiveStageContext(w);
+    const loc = opts.location || stageCtxP.location || w?.location || '';
     const tStr = opts.time || w?.progression?.runtime?.clock?.time || '';
     const tod = timeOfDay(tStr).phase;
     const isHome = (name === '苏婉青' && loc === '市中心顶层公寓')
@@ -4196,7 +4208,8 @@
       const panels = parsePanels(w.panels || []);
       const st = panels[name]?.stats || {};
       const cues = deriveHeroineMindCues(w, name);
-      const desire = st['欲望']?.num ?? 0;
+      const liveSt = getLiveCharStats(name, { ignoreShadow: Boolean(stageCtxP.moved) });
+      const desire = liveSt ? liveSt.desire : (st['欲望']?.num ?? 0);
       const shame = st['羞耻']?.num ?? 100;
       const npcStam = st['体力']?.num ?? 100;
       const hasFluidLock = characterBuffList(w, name).some(b => isFluidLock(b));
@@ -4207,7 +4220,7 @@
         const hit = pick('mood_sleep', '深夜余韵');
         if (hit) return hit;
       }
-      if (desire >= 70 || cues.afterglow) {
+      if (desire >= ATTR_TIERS.desireHigh || cues.afterglow) {
         const hit = pick('mood_desire', '高欲沉溺');
         if (hit) return hit;
       }
@@ -4267,12 +4280,16 @@
     if (cast.includes('徐承邺')) return 'vigilance';
     if (peakVigilance(w) >= 50) return 'vigilance';
     const panels = parsePanels(w.panels || []);
+    const sameWorld = w === snapshot?.world;
+    const ignoreSh = !sameWorld || Boolean(getActiveStageContext(w).moved);
     for (const name of cast) {
       if (!PEOPLE.includes(name)) continue;
       const st = panels[name]?.stats || {};
+      const liveSt = sameWorld ? getLiveCharStats(name, { ignoreShadow: ignoreSh }) : null;
+      const desVal = liveSt ? liveSt.desire : (st['欲望']?.num ?? 0);
       const cues = deriveHeroineMindCues(w, name);
       const hasFluidLock = characterBuffList(w, name).some(b => isFluidLock(b));
-      if ((st['欲望']?.num ?? 0) >= 65 || cues.afterglow || cues.coyFluster || hasFluidLock) {
+      if (desVal >= ATTR_TIERS.desirePlateau || cues.afterglow || cues.coyFluster || hasFluidLock) {
         return 'intimate';
       }
     }
@@ -4285,18 +4302,27 @@
       ? w.intimate.present_actors
       : (w.cast || []);
     const panels = parsePanels(w.panels || []);
+    const sameWorld = w === snapshot?.world;
+    const ignoreSh = !sameWorld || Boolean(getActiveStageContext(w).moved);
+    const sp = ignoreSh ? null : getShadowPhysiology();
     let maxDes = 0, maxOrg = 0, hasPresentHeroine = false;
     for (const name of room) {
       if (!PEOPLE.includes(name)) continue;
       hasPresentHeroine = true;
       const st = panels[name]?.stats || {};
-      maxDes = Math.max(maxDes, Number(st['欲望']?.num ?? 0));
-      maxOrg = Math.max(maxOrg, Number(st['高潮']?.num ?? 0));
+      const liveSt = sameWorld ? getLiveCharStats(name, { ignoreShadow: ignoreSh }) : null;
+      maxDes = Math.max(maxDes, Number(liveSt ? liveSt.desire : (st['欲望']?.num ?? 0)));
+      maxOrg = Math.max(maxOrg, Number(liveSt ? liveSt.orgasm : (st['高潮']?.num ?? 0)));
     }
-    const hDes = Number(w?.intimate?.host_phys?.desire ?? 0);
-    if (maxDes >= 80 || maxOrg >= 80) return 'peak';
-    if (maxDes >= 50 || hDes >= 65) return 'high';
-    if (maxDes >= 20 || (hDes >= 20 && (hasPresentHeroine || Boolean(w?.intimate?.scene_active)))) return 'warm';
+    const hDes = (sp && isFiniteNum(sp.host_desire))
+      ? Number(sp.host_desire)
+      : Number(w?.intimate?.host_phys?.desire ?? 0);
+    const sceneOn = (sp && typeof sp.scene_active === 'boolean')
+      ? sp.scene_active
+      : Boolean(w?.intimate?.scene_active);
+    if (maxDes >= ATTR_TIERS.desireCritical || maxOrg >= ATTR_TIERS.desireCritical) return 'peak';
+    if (maxDes >= ATTR_TIERS.desireWarm || hDes >= 65) return 'high';
+    if (maxDes >= ATTR_TIERS.desireSubtle || (hDes >= ATTR_TIERS.desireSubtle && (hasPresentHeroine || sceneOn))) return 'warm';
     return 'calm';
   }
 
@@ -4474,16 +4500,22 @@
     const passiveMatch = /Lv\.(\d+)/i.exec(passiveRaw);
     const phys = w.physiology?.[name] || {};
     const sp = ignoreShadow ? null : getShadowPhysiology();
-    const hasShadowOrg = Boolean(sp && sp.orgasm && Number.isFinite(Number(sp.orgasm[name])));
-    const hasShadowWet = Boolean(sp && sp.wetness && Number.isFinite(Number(sp.wetness[name])));
+    const hasShadowOrg = Boolean(sp && sp.orgasm && isFiniteNum(sp.orgasm[name]));
+    const hasShadowWet = Boolean(sp && sp.wetness && isFiniteNum(sp.wetness[name]));
+    const hasShadowDes = Boolean(sp && sp.desire && isFiniteNum(sp.desire[name]));
+    const hasShadowAc = Boolean(sp && sp.acute_shame && isFiniteNum(sp.acute_shame[name]));
     const liveOrg = hasShadowOrg ? Math.max(0, Math.min(100, Number(sp.orgasm[name]))) : (st['高潮']?.num ?? 0);
     const liveWet = hasShadowWet ? Math.max(0, Math.min(100, Number(sp.wetness[name]))) : Number(w?.intimate?.wetness?.[name] || 0);
+    const liveDes = hasShadowDes ? Math.max(0, Math.min(100, Number(sp.desire[name]))) : (st['欲望']?.num ?? 0);
+    const baseAc = Number(phys.acute_shame ?? w?.intimate?.acute_shame?.[name] ?? (phys.acute_shame_active ? ATTR_TIERS.acuteShameActive : 0));
+    const liveAc = hasShadowAc ? Math.max(0, Math.min(100, Number(sp.acute_shame[name]))) : baseAc;
     return {
       name,
       affection: st['好感']?.num ?? 0,
       shame: st['羞耻']?.num ?? 100,
       depravity: st['堕落']?.num ?? 0,
-      desire: st['欲望']?.num ?? 0,
+      desire: liveDes,
+      acuteShame: liveAc,
       stamina: st['体力']?.num ?? 100,
       orgasm: liveOrg,
       creampie: st['内射']?.num ?? (phys.creampie_count || 0),
@@ -4494,7 +4526,7 @@
       buffs,
       hasFluidLock,
       wetness: liveWet,
-      isShadowLive: Boolean(hasShadowOrg || hasShadowWet),
+      isShadowLive: Boolean(hasShadowOrg || hasShadowWet || hasShadowDes || hasShadowAc),
       control: heroineControlValue(w, name),
       bodyCues: heroineUnlockedBodyCues(w, name)
     };
@@ -4521,6 +4553,11 @@
     }
     if (st.depravity > 0) {
       tagsRow.append(node('span', 'gaze-vital-chip is-depravity', `堕落 ${st.depravity}`));
+    }
+    if (st.acuteShame >= ATTR_TIERS.acuteShameActive) {
+      const isContrastAc = st.depravity >= 60 && st.affection >= 45;
+      const acLabel = isContrastAc ? `反差羞潮 ${st.acuteShame}` : `瞬羞涌动 ${st.acuteShame}`;
+      tagsRow.append(node('span', 'gaze-vital-chip ' + (isContrastAc ? 'is-desire' : 'is-tension'), acLabel));
     }
     if (st.creampie > 0) {
       tagsRow.append(node('span', 'gaze-vital-chip is-desire', `内射 ${st.creampie}次`));
@@ -5747,7 +5784,7 @@
       if (barsWrap) barsWrap.hidden = false;
       if ($('galgameShameVal')) $('galgameShameVal').textContent = shame + '%';
       if ($('galgameShameFill')) $('galgameShameFill').style.width = shame + '%';
-      if ($('galgameDesireLbl')) $('galgameDesireLbl').textContent = showOrgasmSlot ? '高潮' : (useDesire ? '欲望' : '沉沦');
+      if ($('galgameDesireLbl')) $('galgameDesireLbl').textContent = showOrgasmSlot ? '高潮' : (useDesire ? '欲望' : '堕落');
       if ($('galgameDesireVal')) $('galgameDesireVal').textContent = (showOrgasmSlot && isEdgedGal) ? '99%悬' : (secVal + '%');
       if ($('galgameDesireFill')) $('galgameDesireFill').style.width = secVal + '%';
     } else {
@@ -7350,16 +7387,16 @@
     const isEdged = heldTargets.includes(who) || Number(st.orgasm || 0) >= 95;
     const hostPhys = w?.intimate?.host_phys || {};
     const hostVigor = Number(hostPhys.vigor ?? 100);
-    const hostDesire = (isShadowIc && Number.isFinite(Number(spIc.host_desire))) ? Number(spIc.host_desire) : Number(hostPhys.desire ?? 0);
-    const hostClimax = (isShadowIc && Number.isFinite(Number(spIc.host_climax))) ? Number(spIc.host_climax) : Number(hostPhys.climax ?? 0);
+    const hostDesire = (isShadowIc && isFiniteNum(spIc.host_desire)) ? Number(spIc.host_desire) : Number(hostPhys.desire ?? 0);
+    const hostClimax = (isShadowIc && isFiniteNum(spIc.host_climax)) ? Number(spIc.host_climax) : Number(hostPhys.climax ?? 0);
     const hostEdge = Number(hostPhys.edging_streak ?? 0);
-    const hostRef = (isShadowIc && Number.isFinite(Number(spIc.host_refractory))) ? Number(spIc.host_refractory) : Number(hostPhys.refractory ?? 0);
-    const sessOrgs = (isShadowIc && spIc.session_orgasms && Number.isFinite(Number(spIc.session_orgasms[who])))
+    const hostRef = (isShadowIc && isFiniteNum(spIc.host_refractory)) ? Number(spIc.host_refractory) : Number(hostPhys.refractory ?? 0);
+    const sessOrgs = (isShadowIc && spIc.session_orgasms && isFiniteNum(spIc.session_orgasms[who]))
       ? Number(spIc.session_orgasms[who])
       : Number(w?.intimate?.session_orgasms?.[who] ?? 0);
     const isSyncWindow = Boolean(Number(st.orgasm || 0) >= 75 && hostClimax >= 75 && hostRef === 0);
     const heroineWet = Number(st.wetness ?? w?.intimate?.wetness?.[who] ?? 0);
-    const heroineAcuteShame = Number(w?.physiology?.[who]?.acute_shame ?? (w?.physiology?.[who]?.acute_shame_active ? 45 : 0));
+    const heroineAcuteShame = Number(st.acuteShame ?? w?.physiology?.[who]?.acute_shame ?? (w?.physiology?.[who]?.acute_shame_active ? ATTR_TIERS.acuteShameActive : 0));
     const heroineHormone = String(w?.physiology?.[who]?.hormone_phase || '');
     const isFertilePhase = heroineHormone === '排卵高欲期';
     const isLutealPhase = heroineHormone === '黄体敏倦期';
@@ -7494,15 +7531,17 @@
       : (hostClimax >= 80 ? (hostEdge >= 3 ? `临界 ${hostClimax}% 控场` : `临界 ${hostClimax}% 临射`)
         : (hostRef > 0 ? `临界 ${hostClimax}% 不应` : `临界 ${hostClimax}%`));
     const shadowCls = isShadowIc ? ' is-shadow-live' : '';
+    const desPillEl = node('span', 'ic-vital-pill ' + (st.desire >= 80 ? 'is-edge' : 'is-desire') + shadowCls, desLabel);
     const wetTextIc = heroineWet >= 80 ? `湿润 ${heroineWet}% 泛滥` : (heroineWet < 25 ? `湿润 ${heroineWet}% 干涩` : `湿润 ${heroineWet}%`);
     const wetPillEl = node('span', 'ic-vital-pill ' + (heroineWet >= 75 ? 'is-desire' : 'is-wet') + shadowCls, wetTextIc);
     const orgPillEl = node('span', 'ic-vital-pill ' + (isEdged ? 'is-edge' : 'is-orgasm') + shadowCls, isEdged ? '99% · 临界悬停' : `高潮 ${st.orgasm}%`);
     if (isShadowIc) {
+      desPillEl.title = '连拍实时生理推演（落印封箱时由结算权威校准）';
       wetPillEl.title = '连拍实时生理推演（落印封箱时由结算权威校准）';
       orgPillEl.title = '连拍实时生理推演（落印封箱时由结算权威校准）';
     }
     vitals.append(
-      node('span', 'ic-vital-pill ' + (st.desire >= 80 ? 'is-edge' : 'is-desire'), desLabel),
+      desPillEl,
       wetPillEl,
       orgPillEl,
       node('span', 'ic-vital-pill' + (hostVigor < 15 ? ' is-warn' : ''), `耐力 ${hostVigor}`)
@@ -7545,11 +7584,11 @@
       ));
       if (icNoiseRisk >= 60) summaryHighlights.push(`声息${icNoiseRisk}%`);
     }
-    if (heroineAcuteShame >= 45) {
+    if (heroineAcuteShame >= ATTR_TIERS.acuteShameActive) {
       const isContrast = heroineDep >= 60 && heroineAff >= 45;
       envTabooPills.push(node(
         'span',
-        'ic-vital-pill ' + (isContrast ? 'is-shame-contrast' : 'is-shame-surge'),
+        'ic-vital-pill ' + (isContrast ? 'is-shame-contrast' : 'is-shame-surge') + shadowCls,
         isContrast ? `反差羞潮 ${heroineAcuteShame}` : `羞潮涌动 ${heroineAcuteShame}`
       ));
     }
@@ -14753,12 +14792,12 @@
         subtitle: '长期伦理心防与瞬时反差羞潮',
         effect: '长期羞耻驱动五段神态分化并直接参与大胆衣饰私密接纳门禁；>70 处于高矜持窗口，≤55 且高好感时身体更易自发渗欲；天花板按 100 - ⌊堕落×0.6⌋ 永久压制，确诊怀孕锁顶 ≤35。',
         gain: '骤然清醒回神会触发耻感反弹；低堕落阶段安稳跨夜也会微幅回稳。',
-        loss: '高羞耻阶段（>70）的暧昧试探破冰（间隔 1 轮冷却）、亲密推进、偷情潜行压迫、撞破私密自渎与招牌敏感带突破都会瓦解长期防线；即便后期长期羞耻很低，公开/隔墙/遮蔽反差仍会激发短效瞬时羞耻潮，在高堕落时转化为越羞越上瘾的背德反差快感。',
+        loss: '高羞耻阶段（常规 >70，被动 Lv.2 起延展至 >55）的暧昧试探破冰（间隔 1 轮冷却）、亲密推进、偷情潜行压迫、撞破私密自渎与招牌敏感带突破都会瓦解长期防线；即便后期长期羞耻很低，公开/隔墙/遮蔽反差仍会激发短效瞬时羞耻潮，在高堕落时转化为越羞越上瘾的背德反差快感。',
         live: ctx => {
           const cap = ctx.shameCap;
           const parts = ['当前 ' + ctx.shame + ' · 天花板 ' + cap + (ctx.isPreg ? '（孕期永久锁顶 ≤35）' : ('（受堕落 ' + ctx.dep + '×0.6 压制）'))];
-          const ac = Number(ctx.phys?.acute_shame ?? (ctx.phys?.acute_shame_active ? 45 : 0));
-          if (ac >= 45) {
+          const ac = Number(ctx.phys?.acute_shame ?? (ctx.phys?.acute_shame_active ? ATTR_TIERS.acuteShameActive : 0));
+          if (ac >= ATTR_TIERS.acuteShameActive) {
             parts.push(ctx.dep >= 60 && ctx.aff >= 45 ? `瞬羞涌动 ${ac}（背德反差增欲）` : `瞬羞涌动 ${ac}（强抑反差）`);
           }
           return parts.join(' · ');
@@ -14767,18 +14806,23 @@
       '欲望': {
         title: '情欲燥热',
         subtitle: '感官沉溺与理智融化的即时火候',
-        effect: '放大高潮推进并实质软化羞耻防线（≥60 降羞额外 -1，破百/临界突破额外 -2），高欲同步放宽私密大胆着装阻力、提供亲密天平加成并解锁高欲贴近草稿；常规刺激在 80 进入平台期，魅力压迫或心理羞辱破百后可穿透常规 1.50× 顶棚至 1.65×。',
-        gain: '实际接触或明确的视/嗅/听感官刺激可推动变化。官能效果需有本拍依据，短暂打断后顺势重续会触发重燃悸动（+4）。',
+        effect: '放大高潮推进并实质软化羞耻防线（≥60 降羞额外 -1，破百/临界突破额外 -2），高欲同步放宽私密大胆着装阻力、提供亲密天平加成并解锁高欲贴近草稿；常规刺激在 80 进入平台期，深情高湿/连潮交融可自然破百，魅力压迫或心理羞辱破百还可穿透常规 1.50× 顶棚至 1.65×。',
+        gain: '实际接触、明确视/嗅/听感官刺激或暧昧破冰/拉扯可维持并推升热潮；官能效果需有本拍依据，短暂打断后顺势重续会触发重燃悸动（+4）。',
         loss: '非亲密平缓互动、生理断电与跨小时会自然降温；切换场景、绝顶清算（开启催产素饱足暂缓窗）、暗中自渎、洗漱清洗与跨夜均会明显回落。',
         live: ctx => {
           const tags = ['当前 ' + ctx.des + ' / 100'];
           if (ctx.phys?.satiated) tags.push('余温中，静息可恢复体力');
           else if (ctx.hasFluidLock) tags.push('重启拍可获临时加成');
-          else if (ctx.des >= 100) tags.push('已破百溃堤（高潮倍率上限抬升至 1.65× · 羞耻额外软化）');
-          else if (ctx.des >= 80) tags.push('已抵 80 临界，可凭高湿润/反差推进或魅力压迫/羞辱破百');
+          else if (ctx.des >= 100) tags.push('已破百溃堤（高潮倍率放大 · 羞耻额外软化）');
+          else if (ctx.des >= 80) tags.push('已抵 80 临界，可凭高湿深融自然破百或魅力压迫/羞辱直冲 100');
           if (ctx.stamina > 15 && ctx.des < 65 && !ctx.phys?.satiated) {
-            if (ctx.shame < 40 && ctx.aff > 75) tags.push('有实际互动时可额外增加 3，至多到 65');
-            else if (ctx.shame < 55 && ctx.aff > 70) tags.push('有实际互动时可额外增加 2，至多到 65');
+            const affGain = (ctx.shame < 40 && ctx.aff > 75) ? 3 : ((ctx.shame < 55 && ctx.aff > 70) ? 2 : 0);
+            const depGain = ctx.dep >= 90 ? 3 : (ctx.dep >= 60 ? 2 : 0);
+            if (depGain > affGain) {
+              tags.push(`深渊易感体质（堕落${ctx.dep}）：有效互动额外唤起 +${depGain}，至多到 65`);
+            } else if (affGain > 0) {
+              tags.push(`好感渗漏：有效互动额外增加 +${affGain}，至多到 65`);
+            }
           }
           return tags.join(' · ');
         }
@@ -15291,7 +15335,7 @@
       list.append(node('p', 'inspector-ledger-note', '本人当场交底或交托具体私事/退路后，好感上限可解封至 95（同步开放反水共谋与高阶变故）。'));
     }
     if (r.dep_cap < 100) {
-      list.append(node('p', 'inspector-ledger-note', `堕落达到 ${r.dep_cap} 后需本人清醒、主动的对应事件，每次最多解一道锁。`));
+      list.append(node('p', 'inspector-ledger-note', `堕落临近 ${r.dep_cap}（距锁线 ≤${ATTR_TIERS.depNearLockMargin}）即可由她本人清醒主动越界破锁，每次最多解一道锁。`));
     }
     if (phys?.afterglow_turns) {
       list.append(node('p', 'inspector-ledger-note', `当前余温尚余 ${phys.afterglow_turns} 拍。`));
@@ -16475,6 +16519,14 @@
           fill.style.background = barMeta[it.key];
           track.append(fill);
           if (isDep) {
+            const rawDepCap = Number(charGuideCtx.relation?.dep_cap);
+            const depCap = (Number.isFinite(rawDepCap) && rawDepCap > 0) ? Math.min(100, rawDepCap) : 30;
+            if (depCap < 100) {
+              const depShade = node('i', 'stat-cap-shade');
+              depShade.style.left = depCap + '%';
+              depShade.style.width = Math.max(0, 100 - depCap) + '%';
+              track.append(depShade);
+            }
             for (const p of [30, 60, 90]) {
               const tk = node('i', 'stat-tick');
               tk.style.left = p + '%';
@@ -22884,7 +22936,7 @@
       if (present.some(s => s.phys?.pregnancy_stage === 'observed')) return { text: '尚未确认 · 可商量是否陪同', tone: 'rose' };
       if (present.some(s => s.passiveLv >= 3)) return { text: '心防瓦解 Lv.3 · 可商量轻重', tone: 'rose' };
       if (bizNow >= 80) return { text: bizNow >= 100 ? '继承者威压 · 权势压近' : '上位者气场 · 反差松动', tone: 'gold' };
-      if (present.some(s => s.shame > 70)) return { text: '暧昧破冰 · 羞耻松动', tone: 'rose' };
+      if (present.some(s => s.shame > (s.passiveLv >= 2 ? 55 : 70))) return { text: '暧昧破冰 · 羞耻松动', tone: 'rose' };
       if (present.some(s => s.mindCues.coyFluster)) return { text: '心绪未平 · 可缓一缓', tone: 'rose' };
       if (primary.affection >= 60) return { text: '亲近默契 · 自然贴近', tone: 'gold' };
       return null;
@@ -22973,15 +23025,45 @@
       return { who, charChanges, orgDelta, depDelta, shameDelta, staDelta, creampieDelta, pregDelta, wetDelta, isRealClimax };
     }).filter(r => r.charChanges.length || r.isRealClimax);
 
+    const stateNotes = Array.isArray(turn.settlement.state_notes) ? turn.settlement.state_notes : [];
+    const calcNotesFx = Array.isArray(turn.settlement.calc_notes) ? turn.settlement.calc_notes : [];
+    const unlockMilestones = [];
+    for (const who of PEOPLE) {
+      const hitState = stateNotes.find(n => {
+        const txt = typeof n === 'string' ? n : String(n?.text || '');
+        const kind = typeof n === 'object' && n ? String(n.kind || n.scope || '') : '';
+        const targetMatch = (typeof n === 'object' && n && n.target) ? n.target === who : txt.includes(who);
+        if (!targetMatch) return false;
+        if (kind === 'depravity_unlock') return true;
+        return !/未|尚有距离|暂不|钳制|死锁/.test(txt)
+          && /(?:解封至\s*(?:60|90|100)|突破\s*(?:30|60|90)\s*(?:→\s*(?:60|90|100)\s*)?阶梯锁)/.test(txt);
+      });
+      const hitCalc = !hitState && calcNotesFx.find(cn => {
+        if (!cn || cn.scope !== 'depravity') return false;
+        const txt = String(cn.text || '');
+        const targetMatch = cn.target ? cn.target === who : txt.includes(who);
+        if (!targetMatch) return false;
+        if (/未|尚有距离|暂不|钳制|死锁/.test(txt)) return false;
+        return cn.level === 'milestone'
+          || /(?:解封至\s*(?:60|90|100)|突破\s*(?:30|60|90)\s*(?:→\s*(?:60|90|100)\s*)?阶梯锁)/.test(txt);
+      });
+      if (hitState || hitCalc) {
+        const rawTxt = typeof hitState === 'string' ? hitState : String(hitState?.text || hitCalc?.text || '');
+        const mTo = /(?:解封至|→)\s*(60|90|100)/.exec(rawTxt);
+        unlockMilestones.push({ who, toCap: mTo ? mTo[1] : '' });
+      }
+    }
+
     let firedStageFx = false;
     const pregHit = perHero.find(r => r.pregDelta && r.pregDelta.after === true);
     const cpHit = !pregHit && perHero.find(r => r.creampieDelta && r.creampieDelta.delta > 0);
     const clxHit = !pregHit && !cpHit && perHero.find(r => r.isRealClimax);
-    const depHit = !pregHit && !cpHit && !clxHit && perHero.find(r => r.depDelta && r.depDelta.delta > 0);
-    const meltHit = !pregHit && !cpHit && !clxHit && !depHit && perHero.find(
+    const realUnlockHit = unlockMilestones[0] || null;
+    const depHit = !pregHit && !cpHit && !clxHit && !realUnlockHit && perHero.find(r => r.depDelta && r.depDelta.delta > 0);
+    const meltHit = !pregHit && !cpHit && !clxHit && !realUnlockHit && !depHit && perHero.find(
       r => (r.shameDelta && r.shameDelta.delta <= -5) || (r.staDelta && r.staDelta.after <= 15)
     );
-    const wetHits = !pregHit && !cpHit && !clxHit && !depHit && !meltHit
+    const wetHits = !pregHit && !cpHit && !clxHit && !realUnlockHit && !depHit && !meltHit
       ? perHero.filter(r => r.wetDelta && Number(r.wetDelta.after) >= 80 && Number(r.wetDelta.before) < 80)
       : [];
 
@@ -22998,10 +23080,14 @@
       const isRuined = ruinedHeroines.includes(clxHit.who);
       triggerStageEffect('climax', isRuined ? `💥 ${clxHit.who} · 寸止溃堤 · 失控倾泄` : `💥 ${clxHit.who} · 绝顶清算 · 余韵震颤`);
       firedStageFx = true;
+    } else if (realUnlockHit) {
+      hapticCue('climax');
+      const capSuffix = realUnlockHit.toCap ? `（上限解封至 ${realUnlockHit.toCap}）` : '';
+      triggerStageEffect('unlock', `🔓 ${realUnlockHit.who} · 堕落阶梯破锁${capSuffix}`);
+      firedStageFx = true;
     } else if (depHit) {
       hapticCue('heartbeat');
-      triggerStageEffect('unlock', `🔓 ${depHit.who} · 堕落蚀刻 +${depHit.depDelta.delta}（当前 ${depHit.depDelta.after}）`);
-      firedStageFx = true;
+      toast(`✦ ${depHit.who} · 堕落蚀刻 +${depHit.depDelta.delta}（当前 ${depHit.depDelta.after}）`);
     } else if (meltHit) {
       hapticCue('meltdown');
       triggerStageEffect('meltdown', `${meltHit.who} · ${meltHit.staDelta && meltHit.staDelta.after <= 15 ? '生理性断电' : '羞耻防线失守'}`);
@@ -23009,6 +23095,10 @@
     } else if (wetHits.length > 0) {
       hapticCue('wet');
       toast(`💧 ${wetHits.map(r => r.who).join('、')} · 泛滥湿透`);
+    }
+    if (realUnlockHit && (pregHit || cpHit || clxHit)) {
+      const capSuffix = realUnlockHit.toCap ? `（上限解封至 ${realUnlockHit.toCap}）` : '';
+      toast(`🔓 ${realUnlockHit.who} · 堕落阶梯破锁${capSuffix}`);
     }
     if (!firedStageFx && changes.some(c => c.attribute === '警惕' && c.delta >= 8)) {
       hapticCue('alert');

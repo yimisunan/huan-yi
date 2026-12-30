@@ -5196,13 +5196,17 @@ class StoryService:
                 'cluster_beat_count': bundle['beat_count'],
             }
             seal_bundle_st, _, _ = save_store.load_bundle(self.root, files)
+            shadow_seal = scluster.compute_shadow_physiology(seal_bundle_st, cl)
             cp_ctx = {
                 'location': cl.get('location') or '',
                 'cast': cl.get('cast') or [],
                 'cluster_seal': True,
                 'cluster_beat_count': bundle['beat_count'],
                 'secrets_unlocked': list((seal_bundle_st.get('mechanics') or {}).get('secrets_unlocked') or []),
-                'intimate_active': bool((seal_bundle_st.get('intimate') or {}).get('scene_active')),
+                'intimate_active': bool(
+                    (seal_bundle_st.get('intimate') or {}).get('scene_active')
+                    or (shadow_seal and shadow_seal.get('scene_active'))
+                ),
             }
             saved_cp = ir.save_stage1_checkpoint(self, seal_req_id, cp_job, cp_ctx, bundle['checkpoint'])
             if not saved_cp:
@@ -5223,6 +5227,7 @@ class StoryService:
                 'reason': reason,
                 'cluster_seal': True,
                 'cluster_beat_count': bundle['beat_count'],
+                'shadow_intimate_active': bool(shadow_seal and shadow_seal.get('scene_active')),
                 'provisional_stamina_used': bundle['total_provisional_cost'],
                 'provisional_vigor_used': bundle['total_provisional_vigor'],
                 'cluster_batch': bundle['checkpoint']['cluster_batch'],
@@ -5754,18 +5759,8 @@ class StoryService:
             import injection_core as ic
             for cname in cast:
                 if cname in save_store.HEROINES:
-                    tp = panels_mb.get(cname) if isinstance(panels_mb.get(cname), dict) else {}
-                    shame_v = int(tp.get('羞耻', 70) or 0)
-                    passive_v = int(tp.get('被动', 0) or 0)
-                    defense_hints[cname] = (
-                        '防线已松动（仍须严守人设称谓与未解锁暗线）'
-                        if (passive_v >= 4 and shame_v < 65)
-                        else (
-                            '心防已显松动（仍守表面礼数与未解锁暗线，但对私下试探易现耳热破绽）'
-                            if (passive_v >= 3 and shame_v < 75)
-                            else '未破防（防线完好，守礼法分寸，禁越界暧昧或主动交底）'
-                        )
-                    )
+                    def_st = ic.evaluate_heroine_defense_state(bundle_state, cname)
+                    defense_hints[cname] = def_st['micro_hint']
                     stage_hints[cname] = stage_labels.get(cstage_mb.get(cname, 'stage1'), '高墙')
                     att_c = attire_mb.get(cname) if isinstance(attire_mb.get(cname), dict) else {}
                     st_tag = str(att_c.get('state') or 'neat')
@@ -6000,12 +5995,11 @@ class StoryService:
             recent_thread = list((prt.get('threads') or {}).get(contact) or [])
             tp_phone = ((bundle_state.get('panels') or {}).get(contact) or {}) if isinstance(bundle_state.get('panels'), dict) else {}
             _ph_aff = int(tp_phone.get('好感', 0) or 0)
-            _ph_pas = int(tp_phone.get('被动', 0) or 0)
-            _ph_sha = int(tp_phone.get('羞耻', 70) or 0)
             _ph_mind = ((bundle_state.get('npc_mind') or {}).get(contact) or {})
             _ph_res = int(_ph_mind.get('resentment') or 0)
             _ph_space_pend = '空间' in (((_ph_mind.get('relations') or {}).get('pending') or {}))
-            defense_intact = (_ph_res >= 30) or not ((_ph_pas >= 4 and _ph_sha < 65) or (_ph_pas >= 3 and _ph_sha < 60))
+            import injection_core as ic_ph1
+            defense_intact = bool(ic_ph1.evaluate_heroine_defense_state(bundle_state, contact)['defense_intact'])
             xcy_co_located = bool(c_loc and save_store.effective_npc_location(bundle_state, '徐承邺') == c_loc)
             in_glass_wall = ir.sc.is_in_early_glass_wall(contact, tp_phone) if isinstance(tp_phone, dict) and tp_phone else True
             meetup_already_used = bool(anchor_id and prt.get('meetup_gap_anchor_id') == anchor_id)
@@ -6109,12 +6103,11 @@ class StoryService:
                     # Re-verify all meetup guardrails fresh inside Lock 2 (prevents concurrent double-meetup & stale state)
                     tp_l2 = (cur_st_ph.get('panels') or {}).get(contact) or {}
                     aff_l2 = int(tp_l2.get('好感', 0) or 0)
-                    pas_l2 = int(tp_l2.get('被动', 0) or 0)
-                    sha_l2 = int(tp_l2.get('羞耻', 100) or 100)
                     mind_l2 = (cur_st_ph.get('npc_mind') or {}).get(contact) or {}
                     res_l2 = int(mind_l2.get('resentment') or 0)
                     space_pend_l2 = '空间' in (((mind_l2.get('relations') or {}).get('pending') or {}))
-                    def_intact_l2 = (res_l2 >= 30) or not ((pas_l2 >= 4 and sha_l2 < 65) or (pas_l2 >= 3 and sha_l2 < 60))
+                    import injection_core as ic_ph2
+                    def_intact_l2 = bool(ic_ph2.evaluate_heroine_defense_state(cur_st_ph, contact)['defense_intact'])
                     xcy_co_l2 = bool(c_loc_now and save_store.effective_npc_location(cur_st_ph, '徐承邺') == c_loc_now)
                     glass_l2 = ir.sc.is_in_early_glass_wall(contact, tp_l2) if isinstance(tp_l2, dict) and tp_l2 else True
                     meetup_used_l2 = bool(cur_anchor_ph and cur_prt_l2.get('meetup_gap_anchor_id') == cur_anchor_ph)

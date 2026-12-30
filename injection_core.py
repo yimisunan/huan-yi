@@ -3706,6 +3706,13 @@ def _person_refs(text, cast, speaker=''):
     return refs
 
 
+_HEROINE_ACTIVE_CROSS_RE = re.compile(
+    r'(?:(?:反手|顺手|起身|主动)?(?:锁上门|反锁|落锁|关上门)[^\n，,。；;！!]{0,16}(?:解开|褪下|滑下|脱下|摘下|贴近|贴进|扑进|靠进|吻|抱|搂|环住|跨坐|坐进))|'
+    r'(?:(?:主动|亲自|自己|抬手|指尖|缓缓|径直)(?:解开|解下|褪下|拉下|拨开|滑下|脱下|掀开)(?:了)?(?:(?:真丝|蕾丝|贴身|居家|吊带)?(?:肩带|睡裙|睡衣|浴袍|裙摆|裙带|衣襟|丝袜|内衣)|(?:衬衫|外衣|扣子|纽扣)[^\n，,。；;！!]{0,8}(?:贴|靠|露|滑|跨|吻|抱|胸|肩|怀)))|'
+    r'(?:(?:主动|率先|反过来|俯身|径直|干脆)?(?:跨坐|坐进|贴进|扑进|环住|搂住|勾住)(?:了|在|到)?[^\n，,。；;！!]{0,8}(?:徐志北|志北|我|你|他)(?:的)?(?:腿上|怀里|身上|胸口|脖颈|脖子|腰))'
+)
+
+
 def _contact_details(text, speaker, cast):
     """Resolve anatomy owners locally. A byline can supply a subject, never a missing object."""
     refs = _person_refs(text, cast, speaker)
@@ -3713,11 +3720,31 @@ def _contact_details(text, speaker, cast):
     service = _MALE_DIRECT_STIM_SERVICE_RE.search(text)
     core = _MALE_DIRECT_STIM_CORE_RE.search(text)
     ext_rel = _MALE_EXTERNAL_RELEASE_RE.search(text) if not core else None
-    if not (verb or service or core or ext_rel):
+    raw_active_cross = _HEROINE_ACTIVE_CROSS_RE.search(text)
+    active_cross = None
+    active_cross_subject = ''
+    if raw_active_cross:
+        _ac_before = [(i, h) for i, h in refs if i < raw_active_cross.start()]
+        _ac_subj = _ac_before[-1][1] if _ac_before else speaker
+        _ac_other_male = any(h not in (*cast, _HOST) for _, h in refs) or bool(re.search(r'徐承邺|承邺|大哥|丈夫', text))
+        _ac_host_partner = (not _ac_other_male) and (
+            any(h == _HOST for _, h in refs)
+            or bool(re.search(
+                r'(?:徐志北|志北|你|我|他)(?:的)?(?:怀|身|胸|腿|脖|腰|手|唇|面前|眼前|跟前)'
+                r'|(?:朝|向|贴近|贴进|扑进|靠进|吻|抱|搂|环住|勾住|压向|跨坐|坐进)[^\n，,。；;！!]{0,6}(?:徐志北|志北|你|我|他)',
+                text,
+            ))
+        )
+        if _ac_subj in cast and _ac_host_partner:
+            active_cross = raw_active_cross
+            active_cross_subject = _ac_subj
+    if not (verb or service or core or ext_rel or active_cross):
         return
-    start = min(m.start() for m in (verb, service, core, ext_rel) if m)
+    start = min(m.start() for m in (verb, service, core, ext_rel, active_cross) if m)
     before = [(i, h) for i, h in refs if i < start]
     subject = before[0][1] if before else speaker
+    if active_cross and start == active_cross.start():
+        subject = active_cross_subject
     if speaker == _HOST and before and re.search(r'(?:给|替|帮|对|朝|向|与|同|和|把|将|顺着|沿着|贴着|隔着|托着|捧着|握着|捏着|按着|抵着|对着|朝着|向着|在)$', text[:before[0][0]]):
         subject = speaker
     passive = re.search(r'被(徐志北|志北|我|你|沈知韫|苏婉青|徐念薇)', text[:start])
@@ -3762,24 +3789,39 @@ def _contact_details(text, speaker, cast):
         zone = 'core' if core else next((z for z,p in _BODY_ACT_PATTERNS.items() if p.search(text)), '')
         yield subject, partner, zone, zone, 'core' if core else 'service', 4 if core else 3
         return
-    if not verb:
+    if not (verb or active_cross):
         return
     # Keep ordinary hand-holding out of body-zone credit and require a partner for self-directed verbs.
-    if subject in cast and not any(person == _HOST for _, person in refs) and not re.search('他(?:的|身|掌|手|唇|怀|腿|胸|领)',text):
-        return
     _heroine_guard_veto = bool(
         subject in cast
         and re.search(r'制止|阻止|拦住|推开|挣脱|躲开|避开|拒绝|不许|别碰|扶稳|搀扶|站稳|支撑|把脉|包扎|涂药|擦汗|失足|没站稳|跌进|撞进', text)
     )
+    _heroine_explicit_kiss = bool(
+        subject in cast and not _heroine_guard_veto
+        and re.search(
+            r'(?:(?:主动|率先|反过来|踮脚|俯身|仰头|勾住.{0,8}|拽着.{0,8}|拉住.{0,8}|捧住.{0,8}|反手.{0,10})?(?:轻吻|深吻|热吻|吮吻|吻住|吻上|吻了|亲吻|亲上|覆上|贴上)(?:了)?(?:徐志北|志北|我|你|他)的?(?:双唇|嘴唇|唇瓣|唇角|嘴角|唇)'
+            r'|(?:踮脚|俯身|主动|率先|反过来)(?:凑上前|贴上来|仰起脸).{0,6}(?:深吻|轻吻|吻住|吻上|吻了|亲上))',
+            text,
+        )
+    )
+    if subject in cast and active_cross and not _heroine_guard_veto:
+        if _heroine_explicit_kiss:
+            yield subject, subject, '亲吻', 'oral', 'reciprocal', 2
+            return
+        yield subject, subject, '贴近', 'chest', 'reciprocal', 2
+        return
+    if not verb:
+        return
+    if subject in cast and (
+        (any(person not in (*cast, _HOST) for _, person in refs) and not any(person == _HOST for _, person in refs))
+        or (not any(person == _HOST for _, person in refs) and not re.search('他(?:的|身|掌|手|唇|怀|腿|胸|领)', text))
+    ):
+        return
     if subject in cast and not _heroine_guard_veto:
         if re.search(r'主动(?:牵住|握住|牵起|扣住)(?:了)?(?:徐志北|志北|我|你|他)的?(?:手|手腕|手指|手背|十指)', text):
             yield subject, subject, '手', '', 'reciprocal', 1
             return
-        if re.search(
-            r'(?:(?:主动|率先|反过来|踮脚|俯身|仰头|勾住.{0,8}|拽着.{0,8}|拉住.{0,8}|捧住.{0,8}|反手.{0,10})?(?:轻吻|吻住|吻上|吻了|亲吻|覆上|贴上)(?:了)?(?:徐志北|志北|我|你|他)的?(?:双唇|嘴唇|唇瓣|唇角|嘴角|唇)'
-            r'|(?:踮脚|俯身|主动|率先|反过来)(?:凑上前|贴上来|仰起脸).{0,6}(?:吻住|吻上|吻了|亲上))',
-            text,
-        ):
+        if _heroine_explicit_kiss:
             yield subject, subject, '亲吻', 'oral', 'reciprocal', 2
             return
         if re.search(
@@ -3888,9 +3930,18 @@ def _contact_details(text, speaker, cast):
             or any(p.search(text) for p in _BODY_ACT_PATTERNS.values())
         )
         _has_tier2_verb = bool(re.search(r'吻住|吻上|亲吻|深吻|热吻|拥吻|揉按|推揉|揉捏|按揉|抓揉|揉弄|揉搓|旋揉|摩挲|磨蹭|爱抚|缠绵|挑逗|碾|刮摩|抽插|抽送|顶弄|撞击', text))
+        _deep_core_part = bool(re.fullmatch(
+            r'小穴|阴蒂|穴口|穴里|穴内|穴心|穴壁|穴肉|花心|花穴|蜜穴|肉穴|淫穴|骚穴|骚逼|嫩逼|逼缝|逼口|逼里|逼肉|阴唇|花唇|阴户|阴道',
+            key,
+        ))
+        _deep_oral_chest_part = bool(
+            zone in ('core', 'chest')
+            or re.fullmatch(r'乳头|乳晕|乳尖|奶头|奶尖|乳房|双乳|胸部|胸脯|酥胸|奶子|大奶|乳肉|奶肉', key)
+        )
+        _has_suck_lick = bool(re.search(r'吮吸|舔舐|含住', text))
         rank = (
-            3 if (re.fullmatch(r'小穴|阴蒂|穴口|穴里|穴内|穴心|穴壁|穴肉|花心|花穴|蜜穴|肉穴|淫穴|骚穴|骚逼|嫩逼|逼缝|逼口|逼里|逼肉|阴唇|花唇|阴户|阴道', key) or re.search(r'吮吸|舔舐|含住', text))
-            else 2 if (intimate and (_has_tier2_verb or not re.search(r'轻吻|轻轻吻|轻抚|轻压|轻捏|轻揉|轻蹭|蹭过|滑过|滑抚|托住|托进|托起|紧贴|覆上|十指相扣', text)))
+            3 if (_deep_core_part or (_has_suck_lick and _deep_oral_chest_part))
+            else 2 if (intimate and (_has_tier2_verb or _has_suck_lick or not re.search(r'轻吻|轻轻吻|轻抚|轻压|轻捏|轻揉|轻蹭|蹭过|滑过|滑抚|托住|托进|托起|紧贴|覆上|十指相扣', text)))
             else 1
         )
         yield subject, owner, key, zone if intimate else '', '', rank
@@ -4023,7 +4074,8 @@ def action_facts(messages, active_cast, *, player_input=''):
                 r'|(?:门|窗|木门|房门|车门|玻璃门|门扉|纱帘|文件|文件夹|茶盏|茶杯|杯子|椅子)[^\n，,。；;！!]{0,16}(?:被[^\n，,。；;！!]{0,8})?推开'
                 r'|避开(?:了)?[^\n，,。；;！!]{0,14}(?:灯光|台灯|光圈|光晕|光线|强光|亮光|暗处|阴影|角落|桌角|茶几|家具|障碍|玻璃|镜头|摄像头|反光|路人|视线|目光|眼神|对视|直视|注视|人群|人流|耳目|监控|秘书|佣人|保姆|宾客|记者|晚高峰|早高峰|高峰|车流|拥堵|争斗|纷争|是非|雨|风|凉意|冷风|水渍|伤口|痛处|话题|问题|锋芒)'
                 r'|撤回(?:了)?[^\n，,。；;！!]{0,8}(?:消息|报价|短信|文件|方案|申请)'
-                r'|(?:收回手|松开手)(?:指)?(?:去|拿|把|关|开|端|翻|靠|落|搭|放|插|揣|垂|顺势)'
+                r'|(?:收回手|松开手)(?:指)?(?:去|拿|把|关|开|端|翻|靠|落|搭|放|插|揣|垂|顺势|理|拨|拂|替|擦|扶|整|抚|勾)'
+                r'|(?:轻|轻轻|微微|略微|稍稍|暂且)?推开(?:了)?(?:半寸|几分|些许|一点|一点点|少许)[^\n，,。；;！!他你我手腕臂徐志北]{0,6}(?:喘口气|换口气|换气|缓口气|看他|望向他|对视)'
                 r'|(?:极有分寸地|克制地|自然地|顺势|礼貌地|规矩地)[^\n，,。；;！!]{0,4}(?:收回手(?:指)?|松开手|避开)'
                 r'|(?:刻意|特意|规矩地|礼貌地|小心|注意)[^\n，,。；;！!]{0,4}避开(?:了)?[^\n，,。；;！!]{0,12}(?:肩|肌肤|皮肤|胸|领口|手指|手背|指尖|指背|触碰|碰)'
                 r'|停下(?:了)?[^\n，,。；;！!]{0,8}(?:脚步|车|工作|手里的活|动作去|话头)',
@@ -4045,7 +4097,8 @@ def action_facts(messages, active_cast, *, player_input=''):
                     clause,
                 ))
             )
-            if _STOP.search(stop_text) and (not everyday or re.search('别碰|住手|停手|放开我|喊停|叫停',clause)) and not stop_neg:
+            forceful_push = bool(re.search(r'(?:一把|用力|猛地|狠狠|骤然|冷声|厉声|使劲|猛然)[^\n，,。；;！!]{0,4}推开', clause))
+            if _STOP.search(stop_text) and (not everyday or forceful_push or re.search('别碰|住手|停手|放开我|喊停|叫停',clause)) and not stop_neg:
                 targets = [subject] if subject in cast else cast
                 for who in targets:
                     stopped.add(who)
@@ -4290,6 +4343,87 @@ def charm_tier_info(charm):
         if row['min'] <= val <= row['max']:
             return dict(row, charm=val, can_save=val==100, next_at=100 if 95<=val<100 else row["next_at"])
     return dict(CHARM_TIERS[0], charm=val)
+
+
+def compute_breakthrough_floors(host_charm=70, cur_dep=0):
+    """Single-source desire breakthrough floors: returns (charm_bt_floor, humil_bt_floor)."""
+    charm_info = charm_tier_info(host_charm)
+    charm_fl = int(charm_info.get('bt_floor', 70))
+    humil_fl = 70
+    if int(cur_dep or 0) >= 90:
+        charm_fl = max(50, charm_fl - 5)
+        humil_fl = max(50, humil_fl - 5)
+    return charm_fl, humil_fl
+
+
+def _safe_panel_int(panel, key, default=0):
+    if not isinstance(panel, dict) or key not in panel or panel[key] is None:
+        return default
+    raw = panel[key]
+    if isinstance(raw, bool):
+        return default
+    if isinstance(raw, (int, float)):
+        return int(raw)
+    m = re.search(r'-?\d+', str(raw))
+    return int(m.group(0)) if m else default
+
+
+def evaluate_heroine_defense_state(state, heroine):
+    """Single-source heroine defense evaluation shared by micro_beat & phone (fail-closed on missing/malformed state)."""
+    raw_panels = (state or {}).get('panels') if isinstance(state, dict) else None
+    tp = {}
+    if isinstance(raw_panels, dict):
+        cand = raw_panels.get(heroine)
+        if isinstance(cand, dict):
+            tp = cand
+    elif isinstance(raw_panels, list):
+        for line in raw_panels:
+            if isinstance(line, str) and line.lstrip().startswith(f'[{heroine}]'):
+                for k in ('羞耻', '堕落', '好感', '欲望'):
+                    km = re.search(rf'{k}\s*(-?\d+)', line)
+                    if km:
+                        tp[k] = int(km.group(1))
+                pm_line = re.search(r'被动\s*Lv\.?(\d+)', line)
+                if pm_line:
+                    tp['被动'] = int(pm_line.group(1))
+                break
+    raw_npc_mind = (state or {}).get('npc_mind') if isinstance(state, dict) else None
+    mind = raw_npc_mind.get(heroine) if isinstance(raw_npc_mind, dict) and isinstance(raw_npc_mind.get(heroine), dict) else {}
+    shame_v = _safe_panel_int(tp, '羞耻', 100)
+    dep_v = _safe_panel_int(tp, '堕落', 0)
+    aff_v = _safe_panel_int(tp, '好感', 0)
+    des_v = _safe_panel_int(tp, '欲望', 0)
+    pas_v = _safe_panel_int(tp, '被动', 0)
+    res_v = _safe_panel_int(mind, 'resentment', 0)
+    if res_v >= 30 or (shame_v >= 90 and dep_v < 10):
+        tier = 'intact'
+    elif (
+        dep_v >= 30
+        or shame_v < 55
+        or (pas_v >= 4 and shame_v < 65)
+        or (dep_v >= 15 and aff_v >= 70 and shame_v < 70)
+    ):
+        tier = 'broken'
+    elif (
+        dep_v >= 12
+        or shame_v < 75
+        or des_v >= 45
+        or (pas_v >= 3 and shame_v < 75)
+        or (aff_v >= 60 and shame_v < 80)
+    ):
+        tier = 'loosening'
+    else:
+        tier = 'intact'
+    hint_map = {
+        'broken': '防线已松动（仍须严守人设称谓与未解锁暗线）',
+        'loosening': '心防已显松动（仍守表面礼数与未解锁暗线，但对私下试探易现耳热破绽）',
+        'intact': '未破防（防线完好，守礼法分寸，禁越界暧昧或主动交底）',
+    }
+    return {
+        'tier': tier,
+        'defense_intact': tier == 'intact',
+        'micro_hint': hint_map[tier],
+    }
 
 
 def body_dev_level(score):
@@ -4776,7 +4910,7 @@ def process_host_system(host_events, shame_events, memory_file, *, action_floor=
         "商业嗅觉": cur_biz
     }
 
-def process_shame_system(shame_events, memory_file, *, privacy='open_public', host_charm=70, body_acts=None, aroma_targets=None, sensual_zone_levels=None, inter_heroine_active=False, shame19_last_action=None, current_action=None, shame19_used_out=None, actor_buffs_map=None, wardrobe_traits_map=None, desire_map=None, breakthrough_targets=None, physiology_map=None, masturbation_trace_map=None, keepsake_confront_targets=None, micro_states_map=None, calc_notes_out=None):
+def process_shame_system(shame_events, memory_file, *, privacy='open_public', host_charm=70, body_acts=None, aroma_targets=None, sensual_zone_levels=None, inter_heroine_active=False, shame19_last_action=None, current_action=None, shame19_used_out=None, shame19_fired_out=None, soft_cap_headroom_out=None, actor_buffs_map=None, wardrobe_traits_map=None, desire_map=None, breakthrough_targets=None, physiology_map=None, masturbation_trace_map=None, keepsake_confront_targets=None, micro_states_map=None, calc_notes_out=None, beat_steps=1):
     """
     语义化规则包：羞耻系统后台自动化物理计算引擎
     将 AI 前端的打标（如 'C烈度_轻度', '首次', '内射_首次核爆' 等）转换为绝对数值计算，
@@ -4825,13 +4959,22 @@ def process_shame_system(shame_events, memory_file, *, privacy='open_public', ho
             _append_calc_note(calc_notes_out, 'shame', char_name, f'{char_name} 处于冻结/解离保护态，本轮羞耻不下降', 'info')
             continue
             
-        if _event_tag('SHAME_14') in tags:
+        rebound_delta = 0
+        has_rebound = _event_tag('SHAME_14') in tags
+        if has_rebound:
             rebound_val = current_shame + _event_param('SHAME_14', 'rebound_val_01')
             rebound_val = min(shame_cap, _event_param('SHAME_14', 'rebound_val_02'), max(_event_param('SHAME_14', 'rebound_val_03'), rebound_val))
-            computed_shame_changes[char_name] = rebound_val
-            print(f" [羞耻引擎] {char_name} 触发【耻感反弹_苏醒】，羞耻度回升至 {rebound_val} (堕落侵蚀上限 {shame_cap})。")
-            _append_calc_note(calc_notes_out, 'shame', char_name, f'{char_name} 触发耻感反弹：羞耻回升至 {rebound_val}（上限 {shame_cap}）', 'warn')
-            continue
+            other_active_shame = [
+                t for t in tags
+                if t not in (_event_tag('SHAME_14'), _event_tag('SHAME_15'), _event_tag('SHAME_16'), _event_tag('SHAME_17'))
+            ]
+            if not other_active_shame:
+                computed_shame_changes[char_name] = rebound_val
+                print(f" [羞耻引擎] {char_name} 触发【耻感反弹_苏醒】，羞耻度回升至 {rebound_val} (堕落侵蚀上限 {shame_cap})。")
+                _append_calc_note(calc_notes_out, 'shame', char_name, f'{char_name} 触发耻感反弹：羞耻回升至 {rebound_val}（上限 {shame_cap}）', 'warn')
+                continue
+            rebound_delta = rebound_val - current_shame
+            _append_calc_note(calc_notes_out, 'shame', char_name, f'{char_name} 同轮触发耻感反弹（{rebound_delta:+d}），与本轮其他事件合并结算', 'warn')
             
         # 2. 基础衰减分值计算（拆分 C 烈度与特殊事件，防同质化免疫误伤内射/查岗/怀孕/自渎撞破）
         c_delta = 0
@@ -4864,6 +5007,8 @@ def process_shame_system(shame_events, memory_file, *, privacy='open_public', ho
                         _append_calc_note(calc_notes_out, 'shame', char_name, f'{char_name} 心理破冰冷却中（须间隔1轮），本轮未重复降羞', 'info')
                     else:
                         sh19_fired_this_turn = True
+                        if isinstance(shame19_fired_out, set):
+                            shame19_fired_out.add(char_name)
                         special_delta -= _event_param('SHAME_19', 'base_delta_02')
                         if cur_passive >= 2 and current_shame <= base_sh19_floor:
                             _append_calc_note(calc_notes_out, 'shame', char_name, f'{char_name} 被动Lv.2认知欺诈滤镜：破冰窗口延展至羞耻>55，试探奏效', 'positive')
@@ -4903,7 +5048,7 @@ def process_shame_system(shame_events, memory_file, *, privacy='open_public', ho
                 c_delta -= 1
                 _append_calc_note(calc_notes_out, 'shame', char_name, f'{char_name} 认知失调余震：理智仍在替方才动摇找借口，防线穿透额外 -1', 'positive')
             
-        if c_delta == 0 and special_delta == 0:
+        if c_delta == 0 and special_delta == 0 and rebound_delta == 0:
             continue
 
         # 2.5 高魅力破防、L3强效催化、招牌敏感带命中、项圈支配、修罗场撞破破防与空间隐私潜行压迫
@@ -4964,20 +5109,22 @@ def process_shame_system(shame_events, memory_file, *, privacy='open_public', ho
             print(f" [羞耻引擎] 🫖 {char_name} 处于【温养休整期】非核心温柔迂回（口/手/胸/足），防线软化额外 -1。")
             _append_calc_note(calc_notes_out, 'shame', char_name, f'{char_name} 温养休整期非核心侍奉：防线软化额外 -1', 'positive')
             
-        # 3. 堕落乘数 (堕落>60时，降幅 × 1.5) 与常规 C 烈度分级软顶（高羞耻>70收紧至 -7 保黄金拉扯窗，≤70 维持 -10）
+        # 3. 堕落乘数 (堕落>60时，降幅 × 1.5)、同质化递减先于软顶（避免双重腰斩）与连拍 beat_steps 缩放
         if current_depravity > 60:
             if c_delta < 0:
                 c_delta = int(round(c_delta * 1.5))
             if special_delta < 0:
                 special_delta = int(round(special_delta * 1.5))
             _append_calc_note(calc_notes_out, 'shame', char_name, f'{char_name} 堕落>60侵蚀放大：羞耻降幅 ×1.5', 'info')
-        shame_soft_cap = -7 if current_shame > 70 else -10
-        if c_delta < shame_soft_cap:
-            print(f" [羞耻引擎] 🛡️ {char_name} 常规 C 烈度破防触发单轮软顶：{c_delta} -> {shame_soft_cap}。")
-            _append_calc_note(calc_notes_out, 'shame', char_name, f'{char_name} 单轮C烈度降羞软顶封止在 {shame_soft_cap}', 'info')
-            c_delta = shame_soft_cap
-            
-        # 4. 同质化递减折扣（柔化曲线：第2轮 ×0.7 / Lv.4 ×0.8，第3轮及以上 ×0.4 且保底 -1，告别归零卡死）
+        try:
+            step_n_sh = min(3, max(1, int(beat_steps or 1)))
+        except (TypeError, ValueError):
+            step_n_sh = 1
+        if step_n_sh >= 2 and c_delta < 0:
+            step_mult_sh = 1.0 + 0.35 * (step_n_sh - 1)
+            c_delta = int(round(c_delta * step_mult_sh))
+            _append_calc_note(calc_notes_out, 'shame', char_name, f'{char_name} {step_n_sh}拍连拍累计推进：C烈度降羞 ×{step_mult_sh:.2f}', 'info')
+        # 4. 同质化递减折扣先于软顶（第2轮 ×0.7 / Lv.4 ×0.8，第3轮+ ×0.4 且保底 -1）
         if _event_tag('SHAME_15') in tags and c_delta < 0:
             imm2_mult = 0.8 if cur_passive >= 4 else float(_event_param('SHAME_15', 'base_delta_01'))
             c_delta = min(-1, int(round(c_delta * imm2_mult)))
@@ -4987,8 +5134,20 @@ def process_shame_system(shame_events, memory_file, *, privacy='open_public', ho
             imm3_mult = float(_event_param('SHAME_16', 'base_delta_01'))
             c_delta = min(-1, int(round(c_delta * imm3_mult))) if imm3_mult > 0 else 0
             _append_calc_note(calc_notes_out, 'shame', char_name, f'{char_name} 连续同类C烈度(第3轮+)：羞耻降幅递减 ×{imm3_mult:g}（保底-1）', 'info')
-            
-        base_delta = c_delta + special_delta
+        if step_n_sh >= 3:
+            shame_soft_cap = -12 if current_shame > 70 else -16
+        elif step_n_sh == 2:
+            shame_soft_cap = -10 if current_shame > 70 else -14
+        else:
+            shame_soft_cap = -7 if current_shame > 70 else -10
+        if c_delta < shame_soft_cap:
+            print(f" [羞耻引擎] 🛡️ {char_name} 常规 C 烈度破防触发单轮软顶：{c_delta} -> {shame_soft_cap}。")
+            _append_calc_note(calc_notes_out, 'shame', char_name, f'{char_name} 单轮C烈度降羞软顶封止在 {shame_soft_cap}', 'info')
+            c_delta = shame_soft_cap
+        if isinstance(soft_cap_headroom_out, dict) and c_delta < 0:
+            soft_cap_headroom_out[char_name] = max(0, abs(shame_soft_cap) - abs(c_delta))
+
+        base_delta = c_delta + special_delta + rebound_delta
         # 5. 计算最终羞耻并安全夹紧 (Clamping 0-shame_cap)
         new_shame = current_shame + base_delta
         new_shame = min(shame_cap, max(0, new_shame))
@@ -5070,9 +5229,16 @@ def process_depravity_system(depravity_events, memory_file, *, unlocked_caps=Non
 
         cap = saved_cap
         new_dep = current_dep + base_delta
-        if unlock_delta and new_dep + unlock_delta >= cap:
-            new_dep += unlock_delta
-            cap = {30: 60, 60: 90, 90: 100}[cap]
+        if unlock_delta:
+            if new_dep + unlock_delta >= cap:
+                new_dep += unlock_delta
+                cap = {30: 60, 60: 90, 90: 100}[cap]
+            else:
+                _append_calc_note(
+                    calc_notes_out, 'depravity', char_name,
+                    f'{char_name} 距 {cap} 阶梯锁尚有距离（当前 {new_dep}+{unlock_delta}<{cap}），本次未触发上限解封',
+                    'info',
+                )
         if new_dep == current_dep and cap == saved_cap:
             continue
 
@@ -5443,6 +5609,8 @@ def process_desire_stamina_system(
     host_endure_level=0,
     control_map=None,
     charm_bt_out=None,
+    bt_succeeded_out=None,
+    shame19_fired_chars=None,
     inter_heroine_rival_chars=None,
     semi_open_risk=False,
     keepsake_use_targets=None,
@@ -5510,6 +5678,7 @@ def process_desire_stamina_system(
         match_sta = re.search(rf"\[{re.escape(char_name)}\].*?体力\s*(-?\d+)", content)
         match_org = re.search(rf"\[{re.escape(char_name)}\].*?高潮\s*(\d+)", content)
         match_cp = re.search(rf"\[{re.escape(char_name)}\].*?内射\s*(\d+)次", content)
+        match_pas_ds = re.search(rf"\[{re.escape(char_name)}\].*?被动\s*Lv\.?(\d+)", content)
         
         if not (match_aff and match_shame and match_des and match_sta):
             continue
@@ -5521,6 +5690,7 @@ def process_desire_stamina_system(
         cur_sta = int(match_sta.group(1))
         cur_org = int(match_org.group(1)) if match_org else 0
         cur_cp = int(match_cp.group(1)) if match_cp else 0
+        cur_pas_ds = int(match_pas_ds.group(1)) if match_pas_ds else 0
         char_acts = list(acts_map.get(char_name) or ())
         char_shame_tags = set(shame_map.get(char_name) or ())
         has_active_c_shame = bool(char_shame_tags & active_c_shame_set)
@@ -5563,7 +5733,18 @@ def process_desire_stamina_system(
         if not is_blindfolded:
             stimulus_tags.add(_event_tag('DS_01'))
         has_source = bool(char_acts or has_active_c_shame or stimulus_tags.intersection(tags))
-        seepage_context_ok = has_source and (privacy != 'open_public' or len(active_cast or ()) < 2 or intimate_active)
+        _ds_coercive_pre_init = {_event_tag('SHAME_09'), _event_tag('SHAME_11'), _event_tag('SHAME_12'), _event_tag('SHAME_13'), _event_tag('SHAME_14')}
+        _ds_non_coercive_init = (_event_tag('DS_10') not in tags) and not (char_shame_tags & _ds_coercive_pre_init)
+        if shame19_fired_chars is not None:
+            sh19_actually_fired = char_name in shame19_fired_chars
+        else:
+            _eff_sh19_fl_ds = 55 if cur_pas_ds >= 2 else _event_param('SHAME_19', 'cur_shame_01')
+            sh19_actually_fired = (_event_tag('SHAME_19') in char_shame_tags) and (cur_shame > _eff_sh19_fl_ds)
+        has_flirt_source = bool(
+            _ds_non_coercive_init
+            and (sh19_actually_fired or is_coy)
+        )
+        seepage_context_ok = (has_source or has_flirt_source) and (privacy != 'open_public' or len(active_cast or ()) < 2 or intimate_active)
         aff_seepage_gain = 3 if (cur_shame < 40 and cur_aff > 75) else (2 if (cur_shame < 55 and cur_aff > 70) else 0)
         dep_seepage_gain = 3 if cur_dep >= 90 else (2 if cur_dep >= 60 else 0)
         seepage_gain = max(aff_seepage_gain, dep_seepage_gain)
@@ -5572,9 +5753,10 @@ def process_desire_stamina_system(
             char_buff_lv >= 2
             and cur_sta > 15
             and (not ag_grace)
+            and _ds_non_coercive_init
             and (
                 is_coy
-                or _event_tag('SHAME_19') in char_shame_tags
+                or sh19_actually_fired
                 or (str(action_category or 'A').upper() in ('B', 'C') and privacy != 'open_public')
             )
         )
@@ -5659,8 +5841,9 @@ def process_desire_stamina_system(
                 has_active_arousal = True
                 _append_calc_note(calc_notes_out, 'ds', char_name, f'{char_name} 盲视/头套剥离视觉：听触感官放大(欲望额外 +2)', 'positive')
         if cur_shame > 80 and sensory_visual > 0:
-            if char_buff_lv < 1 and not is_coy:
-                sensory_visual = min(sensory_visual, 2)
+            if char_buff_lv < 1 and not is_coy and sensory_visual > 2:
+                sensory_visual = 2
+                _append_calc_note(calc_notes_out, 'ds', char_name, f'{char_name} 高羞耻防线(>80)克制视线：视觉刺激限幅至 +2', 'info')
         s_vals = sorted([sensory_visual, sensory_smell, sensory_audio], reverse=True)
         sensory_add = min(5, int(round(s_vals[0] + 0.5 * (s_vals[1] + s_vals[2]))))
         new_des += sensory_add
@@ -5748,7 +5931,7 @@ def process_desire_stamina_system(
             new_des += adr_bonus
             print(f" [欲望引擎] ⚡ {char_name} 处于【激发转移余波】窗口，心跳错位放大感官，欲望额外 +{adr_bonus}。")
             _append_calc_note(calc_notes_out, 'ds', char_name, f'{char_name} 激发转移余波：感官心跳放大，欲望额外 +{adr_bonus}', 'positive')
-        if cur_acute >= 40 and has_active_arousal and not has_scene_decay and not has_sleep_reset:
+        if cur_acute >= save_store.ACUTE_SHAME_ACTIVE and has_active_arousal and not has_scene_decay and not has_sleep_reset:
             ac_raw_add = min(4, max(2, cur_acute // 20))
             ac_prof_mult = float(h_phys_prof.get('acute_shame_transfer_mult') or 1.0)
             ac_dep_extra = 2 if cur_dep >= 90 else (1 if cur_dep >= 60 else 0)
@@ -5807,6 +5990,7 @@ def process_desire_stamina_system(
         if (
             allow_natural_cooling
             and not has_active_arousal
+            and not has_flirt_source
             and not has_scene_decay
             and not has_sleep_reset
             and not has_self_relief
@@ -5826,7 +6010,7 @@ def process_desire_stamina_system(
                     and not ag_grace
                 )
                 if is_low_warm_keep:
-                    if _event_tag('SHAME_19') in char_shame_tags:
+                    if sh19_actually_fired and _ds_non_coercive_init:
                         cool_a_des = 0
                     else:
                         cool_a_des = 2 if cat_up_cool == 'A' else 1
@@ -5848,26 +6032,61 @@ def process_desire_stamina_system(
                     if new_org < before_cool_org:
                         print(f" [生理引擎] 🍃 {char_name} 非亲密自然冷却：未清算高潮 {before_cool_org}% -> {new_org}%。")
         
-        # 4. 物理刺激上限拦截 (80；高湿润/招牌+L2官能/高羞耻潮/终局堕落90+平滑穿透至 90) 与 临界突破 (100；魅力75/85/95分档下探至65/60/55；堕落>=90再降5点，底限50)
-        bt_floor = int(charm_info.get('bt_floor', 70)) if has_charm_bt else 70
-        if cur_dep >= 90:
-            bt_floor = max(50, bt_floor - 5)
+        # 4. 物理刺激上限拦截 (80；高湿润/招牌+L2官能/高羞耻潮/终局堕落90+平滑穿透至 90；深情高湿/连潮自然破百) 与 临界突破 (100)
+        charm_bt_fl, humil_bt_fl = compute_breakthrough_floors(host_charm, cur_dep)
+        bt_floor = charm_bt_fl if has_charm_bt else humil_bt_fl
         if has_source and has_breakthrough and (cur_des >= bt_floor or new_des >= bt_floor):
             new_des = _event_param('DS_06', 'new_des_01')
             if has_charm_bt and isinstance(charm_bt_out, set):
                 charm_bt_out.add(char_name)
+            if isinstance(bt_succeeded_out, set):
+                bt_succeeded_out.add(char_name)
             print(f" [欲望引擎] {char_name} 触发【临界突破】，欲望强行贯穿阈值直达 100！")
             _append_calc_note(calc_notes_out, 'ds', char_name, f'{char_name} 触发临界突破：欲望贯穿80上限直达 100', 'positive')
-        elif new_des > 80 and cur_des < 100:
-            smooth_plateau_ok = (cur_wet_ds >= 75) or (sig_hit and char_buff_lv >= 2) or (cur_acute >= 55) or (cur_dep >= 90 and (sig_hit or cur_acute >= 40))
-            if smooth_plateau_ok:
-                new_des = min(90, max(cur_des, new_des)) if cur_des > 80 else min(90, new_des)
-                print(f" [欲望引擎] 🌊 {char_name} 生理唤起/反差充盈，平滑穿透 80 平台期至 {new_des}。")
-                _append_calc_note(calc_notes_out, 'ds', char_name, f'{char_name} 生理/感官充盈平滑冲破80平台期至 {new_des}', 'positive')
-            else:
-                new_des = min(90, max(cur_des, 80)) if cur_des > 80 else 80
-                print(f" [欲望引擎] {char_name} 欲望被拦截在 {new_des}（物理刺激上限，需特定临界突破）。")
-                _append_calc_note(calc_notes_out, 'ds', char_name, f'{char_name} 常规刺激欲望封顶 {new_des}（需临界突破贯穿至100）', 'info')
+        else:
+            if has_breakthrough:
+                if has_source and _ds_non_coercive and not has_scene_decay:
+                    new_des += 5
+                    _append_calc_note(
+                        calc_notes_out, 'ds', char_name,
+                        f'{char_name} 尚未触及临界突破门槛({bt_floor})，本次压迫/羞辱转为额外情欲推力 +5',
+                        'info',
+                    )
+                else:
+                    _append_calc_note(
+                        calc_notes_out, 'ds', char_name,
+                        f'{char_name} 缺少实证刺激或未达临界门槛({bt_floor})，未触发破百',
+                        'info',
+                    )
+            if new_des > 80 and cur_des < 100:
+                is_deep_or_heavy_int = bool(
+                    intimate_active
+                    and (
+                        (t_sh03 in char_shame_tags) or (t_sh04 in char_shame_tags)
+                        or (t_sh06 in char_shame_tags) or (t_sh07 in char_shame_tags)
+                        or ('core' in char_acts)
+                    )
+                )
+                natural_peak_ok = bool(
+                    is_deep_or_heavy_int
+                    and _ds_non_coercive
+                    and (cur_wet_ds >= 80 or cur_org >= 80 or prev_sorg >= 1)
+                    and (cur_aff >= 65 or cur_dep >= 45)
+                    and new_des >= 90
+                )
+                smooth_plateau_ok = (cur_wet_ds >= 75) or (sig_hit and char_buff_lv >= 2) or (cur_acute >= 55) or (cur_dep >= 90 and (sig_hit or cur_acute >= save_store.ACUTE_SHAME_ACTIVE))
+                if natural_peak_ok:
+                    new_des = min(100, new_des)
+                    print(f" [欲望引擎] 🌊 {char_name} 深情高潮交融，欲望自然满溢至 {new_des}。")
+                    _append_calc_note(calc_notes_out, 'ds', char_name, f'{char_name} 高湿/高潮深情交融自然冲破平台至 {new_des}', 'positive')
+                elif smooth_plateau_ok:
+                    new_des = min(90, max(cur_des, new_des)) if cur_des > 80 else min(90, new_des)
+                    print(f" [欲望引擎] 🌊 {char_name} 生理唤起/反差充盈，平滑穿透 80 平台期至 {new_des}。")
+                    _append_calc_note(calc_notes_out, 'ds', char_name, f'{char_name} 生理/感官充盈平滑冲破80平台期至 {new_des}', 'positive')
+                else:
+                    new_des = min(90, max(cur_des, 80)) if cur_des > 80 else 80
+                    print(f" [欲望引擎] {char_name} 欲望被拦截在 {new_des}（物理刺激上限，需特定临界突破或高湿深融）。")
+                    _append_calc_note(calc_notes_out, 'ds', char_name, f'{char_name} 常规刺激欲望封顶 {new_des}（需临界突破或高湿深融贯至100）', 'info')
                 
         # 5.2 亲密互动高潮安全兜底（已收窄：仅重度/内射与深度亲密且副模型漏打任何高潮标签时触发，普通物理触碰/轻中度不再盲加高潮）
         is_heavy_c = bool((t_sh04 in char_shame_tags) or (t_sh06 in char_shame_tags) or (t_sh07 in char_shame_tags) or (creampie_chars and char_name in creampie_chars))
@@ -10755,24 +10974,25 @@ def apply_story_events(events, task_issue, memory_round, *, business_leverage=Fa
         h: int(((state.get('panels') or {}).get(h) or {}).get('欲望', 0) or 0)
         for h in save_store.HEROINES
     }
-    bt_targets_ev = {
-        h for h, tags in (norm_events['ds_events'] or {}).items()
-        if _event_tag('DS_06') in (tags or ()) or _event_tag('DS_07') in (tags or ())
-    }
+    shame19_fired_ev = set()
+    shame_soft_headroom_ev = {}
     if shame:
         for who, val in process_shame_system(
             shame, MEMORY_FILE, privacy=eff_privacy, host_charm=host_charm, body_acts=body_acts,
             aroma_targets=aroma_targets, sensual_zone_levels=sensual_zone_levels_ev, inter_heroine_active=inter_heroine_active,
             shame19_last_action=shame19_last_map, current_action=action_index,
-            shame19_used_out=shame19_used_out, actor_buffs_map=actor_buffs_ev,
+            shame19_used_out=shame19_used_out, shame19_fired_out=shame19_fired_ev,
+            soft_cap_headroom_out=shame_soft_headroom_ev,
+            actor_buffs_map=actor_buffs_ev,
             wardrobe_traits_map=wardrobe_traits_ev,
             desire_map=desire_map_ev,
-            breakthrough_targets=bt_targets_ev,
+            breakthrough_targets=None,
             physiology_map=eff_phys_map,
             masturbation_trace_map=mast_trace_ev,
             keepsake_confront_targets=keepsake_confront_targets,
             micro_states_map=state.get('micro_states'),
             calc_notes_out=calc_notes,
+            beat_steps=beat_steps,
         ).items():
             panels.setdefault(who, {})['羞耻'] = val
         _flush_sim()
@@ -10818,6 +11038,7 @@ def apply_story_events(events, task_issue, memory_round, *, business_leverage=Fa
     auto_climax = set()
     held_climax_out = set()
     charm_bt_hit = set()
+    bt_succeeded_ev = set()
     first_climax_recorded = {}
     pre_wetness_ev = dict(intl_now.get('wetness') or {}) if isinstance(intl_now, dict) else {}
     acute_shame_ev = intl_now.get('acute_shame') if isinstance(intl_now.get('acute_shame'), dict) else {}
@@ -10863,11 +11084,60 @@ def apply_story_events(events, task_issue, memory_round, *, business_leverage=Fa
             host_endure_level=int(save_store.compute_host_stamina_profile(state).get('endure_level', 0) or 0),
             control_map=intl_now.get('control'),
             charm_bt_out=charm_bt_hit,
+            bt_succeeded_out=bt_succeeded_ev,
+            shame19_fired_chars=shame19_fired_ev,
             inter_heroine_rival_chars=inter_heroine_rival_ev,
             semi_open_risk=semi_open_risk_ev,
             keepsake_use_targets=keepsake_use_targets,
         ).items():
             panels.setdefault(who, {}).update({k: values[k] for k in ('欲望', '体力', '高潮')})
+        # 同拍真实破欲/高欲跃升补足羞耻防线软化（杜绝未过门槛的 DS_06/07 提前白扣 -2，同时严守同质化折扣与单轮软顶）
+        if shame:
+            _active_c_ev = {
+                _event_tag('SHAME_01'), _event_tag('SHAME_02'),
+                _event_tag('SHAME_03'), _event_tag('SHAME_04'),
+            }
+            _lock_sh_ev = {
+                _event_tag('SHAME_11'), _event_tag('SHAME_12'),
+                _event_tag('SHAME_13'), _event_tag('SHAME_14'),
+            }
+            _sh_soft_changed = False
+            for who, stags in shame.items():
+                if who not in save_store.HEROINES or not stags:
+                    continue
+                stags_set = set(stags)
+                if not (_active_c_ev & stags_set) or (_lock_sh_ev & stags_set):
+                    continue
+                pre_d = int(desire_map_ev.get(who, 0) or 0)
+                post_d = int((panels.get(who) or {}).get('欲望', pre_d) or 0)
+                pre_soft = 2 if pre_d >= 90 else (1 if pre_d >= 60 else 0)
+                post_soft = 2 if (who in bt_succeeded_ev or post_d >= 90) else (1 if post_d >= 60 else 0)
+                extra_soft = post_soft - pre_soft
+                if extra_soft > 0:
+                    if _event_tag('SHAME_16') in stags_set:
+                        imm3_m_ev = float(_event_param('SHAME_16', 'base_delta_01'))
+                        extra_soft = int(round(extra_soft * imm3_m_ev))
+                    elif _event_tag('SHAME_15') in stags_set:
+                        pas_w_ev = _safe_panel_int((state.get('panels') or {}).get(who), '被动', 0)
+                        imm2_m_ev = 0.8 if pas_w_ev >= 4 else float(_event_param('SHAME_15', 'base_delta_01'))
+                        extra_soft = int(round(extra_soft * imm2_m_ev))
+                    headroom_w = int(shame_soft_headroom_ev.get(who, 0) or 0)
+                    extra_soft = min(extra_soft, headroom_w)
+                if extra_soft > 0:
+                    cur_sh_now = (panels.get(who) or {}).get('羞耻')
+                    if cur_sh_now is None:
+                        cur_sh_now = _safe_panel_int((state.get('panels') or {}).get(who), '羞耻', 100)
+                    new_sh_soft = max(0, int(cur_sh_now) - extra_soft)
+                    if new_sh_soft != cur_sh_now:
+                        panels.setdefault(who, {})['羞耻'] = new_sh_soft
+                        _sh_soft_changed = True
+                        _append_calc_note(
+                            calc_notes, 'shame', who,
+                            f'{who} 本拍真实高欲/破堤软化防线：羞耻补扣 -{extra_soft}',
+                            'positive',
+                        )
+            if _sh_soft_changed:
+                _flush_sim()
         climax_tag = _event_tag('DS_17')
         dep09_tag_ac = _event_tag('DEPRAVITY_09')
         auto_dep09_ev = {}

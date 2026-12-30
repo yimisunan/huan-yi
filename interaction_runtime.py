@@ -1487,7 +1487,7 @@ def view(store, files=None):
             'satiated': ag_grace_v,
             'fluid_lock_suspended': bool(fl_turns > 0 and ag_grace_v),
             'acute_shame': ac_val_v,
-            'acute_shame_active': bool(ac_val_v >= 45),
+            'acute_shame_active': bool(ac_val_v >= save_store.ACUTE_SHAME_ACTIVE),
             'adrenaline_turns': max(0, int(adr_v.get('turns') or 0)),
             'adrenaline_source': str(adr_v.get('source') or ''),
             'public_mask_turns': max(0, int(pm_v.get('turns') or 0)),
@@ -3733,7 +3733,10 @@ def packet(story, prepared, key, text, command=None, previous_error='', selected
                 'operation': 'null或一个合法move_player/transfer_item/use_item/deploy_item/retrieve_item/inspect_deployed/keepsake_action对象；不填成本或任意状态patch',
                 'handoff': '无待处理时空字符串',
                 'checks': {'intent': '具体依据', 'knowledge': '本场信息边界', 'action': '操作与正文一致或无动作', 'pace': '本段推进及此处交还控制权的依据'}}
-    intimate_mode_now = bool(eff_intl.get('scene_active'))
+    intimate_mode_now = bool(
+        eff_intl.get('scene_active')
+        or (is_seal_or_interrupt_settle and isinstance(cluster_seal_meta, dict) and cluster_seal_meta.get('shadow_intimate_active'))
+    )
     if charged:
         contract['resolution'] = sp.contract(story.root,preview_cost['kind'], (selected or {}).get('option_id'), intimate_mode=intimate_mode_now)
     envelope = {'entry_mode': MODE, 'packet': packet_env,
@@ -4079,7 +4082,11 @@ def material_delivery_v2(story, key, job, chat_id, participant_id, options=None)
     body_context_v2 = (
         not stopped
         and eff_intl_v2.get('privacy') == 'locked_private'
-        and (zone1_flags['intl'] or bool(re.search('手腕|腕部|支点|掌心', mem_query_v2)))
+        and (
+            fresh_z1_flags['intl']
+            or bool(eff_intl_v2.get('scene_active'))
+            or bool(re.search('手腕|腕部|支点|掌心', mem_query_v2))
+        )
     )
     mem_view = save_store.retrieve_memory_view(
         layers_bundle,

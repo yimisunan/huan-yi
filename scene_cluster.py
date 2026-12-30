@@ -250,22 +250,28 @@ def compute_shadow_physiology(base_state: dict | None, cluster: dict | None) -> 
     room_cast_sh = save_store.room_actors(intl, raw_cast) if raw_cast else []
     cast_heroines = [h for h in heroines if h in room_cast_sh]
 
-    wet = {h: max(0, min(100, int((intl.get('wetness') or {}).get(h, 0) or 0))) for h in heroines}
+    wet_src = intl.get('wetness') if isinstance(intl.get('wetness'), dict) else {}
+    ac_src = intl.get('acute_shame') if isinstance(intl.get('acute_shame'), dict) else {}
+    sorg_src = intl.get('session_orgasms') if isinstance(intl.get('session_orgasms'), dict) else {}
+    ag_src = intl.get('afterglow_window') if isinstance(intl.get('afterglow_window'), dict) else {}
+    wet = {h: max(0, min(100, _safe_int(wet_src.get(h), 0))) for h in heroines}
     org = {h: max(0, min(100, _extract_panel_int(panels, h, '高潮', 0))) for h in heroines}
     des = {h: max(0, min(100, _extract_panel_int(panels, h, '欲望', 0))) for h in heroines}
     dep = {h: max(0, min(100, _extract_panel_int(panels, h, '堕落', 0))) for h in heroines}
-    s_org = {h: max(0, int((intl.get('session_orgasms') or {}).get(h, 0) or 0)) for h in heroines}
+    ac = {h: max(0, min(100, _safe_int(ac_src.get(h), 0))) for h in heroines}
+    priv_sh = str(intl.get('privacy') or 'open_public')
+    s_org = {h: max(0, _safe_int(sorg_src.get(h), 0)) for h in heroines}
     ag = {
-        h: max(0, int(((intl.get('afterglow_window') or {}).get(h) or {}).get('turns') or 0))
-        if isinstance((intl.get('afterglow_window') or {}).get(h), dict) else 0
+        h: max(0, _safe_int((ag_src.get(h) or {}).get('turns'), 0))
+        if isinstance(ag_src.get(h), dict) else 0
         for h in heroines
     }
     held = {h for h in (intl.get('climax_held_targets') or ()) if h in heroines}
     scene_active = bool(intl.get('scene_active'))
     hp = intl.get('host_phys') if isinstance(intl.get('host_phys'), dict) else {}
-    h_clx = max(0, min(100, int(hp.get('climax', 0) or 0)))
-    h_des = max(0, min(100, int(hp.get('desire', 0) or 0)))
-    h_ref = max(0, min(2, int(hp.get('refractory', 0) or 0)))
+    h_clx = max(0, min(100, _safe_int(hp.get('climax'), 0)))
+    h_des = max(0, min(100, _safe_int(hp.get('desire'), 0)))
+    h_ref = max(0, min(2, _safe_int(hp.get('refractory'), 0)))
 
     for beat in beats:
         if not isinstance(beat, dict):
@@ -295,6 +301,8 @@ def compute_shadow_physiology(base_state: dict | None, cluster: dict | None) -> 
             for h in cast_heroines:
                 org[h] = max(0, org[h] - 15)
                 wet[h] = max(0, wet[h] - 15)
+                des[h] = max(0, des[h] - 10)
+                ac[h] = max(0, ac[h] - 15)
             continue
 
         acts_map = ic.infer_body_acts_from_prose(prose, {}, facts=facts) if (prose and cast_heroines) else {}
@@ -316,22 +324,26 @@ def compute_shadow_physiology(base_state: dict | None, cluster: dict | None) -> 
             has_peak = any(r.get('kind') == 'peak' and r.get('occurred') and r.get('heroine') == h for r in facts)
             has_intimate_touch = any(
                 r.get('kind') == 'touch' and r.get('occurred') and r.get('eligible', True)
-                and (int(r.get('rank') or 0) >= 2 or bool(r.get('zone')))
+                and (int(r.get('rank') or 0) >= 2 or r.get('zone') in ('oral', 'chest', 'core'))
                 and r.get('heroine') == h
                 for r in facts
             )
-            if h_acts or has_peak or has_intimate_touch:
+            non_hand_acts = [z for z in h_acts if z != 'hand']
+            if non_hand_acts or has_peak or has_intimate_touch:
                 scene_active = True
 
             edge_for_h = bool(edge_intent_all and (not named_edge_targets or h in named_edge_targets))
-            if h_acts or has_peak:
+            if non_hand_acts or has_peak or (h_acts and (scene_active or has_intimate_touch)):
                 pre_wet = wet[h]
                 prof_mult = float((ic.HEROINE_PHYS_PROFILE.get(h) or {}).get('wetness_gain_mult') or 1.0)
                 w_add = (18 if has_core else 8) + (max(3, int((des[h] - 20) * 0.20)) if des[h] >= 25 else 0)
                 if has_peak:
                     w_add += 20
                 wet[h] = min(100, wet[h] + int(round(w_add * prof_mult)))
-                des[h] = min(100, des[h] + (10 if has_core else 6))
+                des_cap_sh = max(des[h], 100 if has_peak else (90 if wet[h] >= 75 else 80))
+                des[h] = min(des_cap_sh, des[h] + (10 if has_core else 6))
+                if priv_sh != 'locked_private' or has_peak or has_core:
+                    ac[h] = min(100, ac[h] + (18 if priv_sh != 'locked_private' else 10))
 
                 if ag[h] > 0 and org[h] == 0 and s_org[h] >= 1:
                     org[h] = 35 if s_org[h] >= 2 else 25
@@ -366,11 +378,19 @@ def compute_shadow_physiology(base_state: dict | None, cluster: dict | None) -> 
                     if ag[h] > 0:
                         ag[h] = max(0, ag[h] - 1)
             else:
+                if has_intimate_touch:
+                    des[h] = min(100, des[h] + 5)
+                    if priv_sh != 'locked_private':
+                        ac[h] = min(100, ac[h] + 12)
+                else:
+                    ac[h] = max(0, ac[h] - (15 if not scene_active else 10))
                 if ag[h] > 0:
                     ag[h] = max(0, ag[h] - 1)
                 if not scene_active:
                     wet[h] = max(0, wet[h] - 10)
                     org[h] = max(0, org[h] - 10)
+                    if not has_intimate_touch:
+                        des[h] = max(0, des[h] - 3)
             if has_core and wet[h] > onstage_max_wet:
                 onstage_max_wet = wet[h]
 
@@ -403,6 +423,8 @@ def compute_shadow_physiology(base_state: dict | None, cluster: dict | None) -> 
         'scene_active': bool(scene_active),
         'wetness': wet,
         'orgasm': org,
+        'desire': des,
+        'acute_shame': ac,
         'climax_held_targets': [h for h in heroines if h in held],
         'session_orgasms': s_org,
         'afterglow_turns': ag,
@@ -412,6 +434,15 @@ def compute_shadow_physiology(base_state: dict | None, cluster: dict | None) -> 
     }
 
 
+def _safe_int(val, default=None):
+    if val is None or isinstance(val, bool):
+        return default
+    try:
+        return int(val)
+    except (TypeError, ValueError):
+        return default
+
+
 def apply_shadow_physiology_to_state(state: dict, shadow: dict | None) -> dict:
     """Return an ephemeral shallow/deep copy of state overlaid with shadow physiology (never mutates input)."""
     if not isinstance(state, dict) or not isinstance(shadow, dict) or not shadow.get('estimated'):
@@ -419,50 +450,84 @@ def apply_shadow_physiology_to_state(state: dict, shadow: dict | None) -> dict:
     out = dict(state)
     intl = copy.deepcopy(state.get('intimate') if isinstance(state.get('intimate'), dict) else {})
     if isinstance(shadow.get('wetness'), dict):
-        intl['wetness'] = {**(intl.get('wetness') or {}), **{k: int(v) for k, v in shadow['wetness'].items()}}
+        base_wet = intl.get('wetness') if isinstance(intl.get('wetness'), dict) else {}
+        merged_wet = dict(base_wet)
+        for k, v in shadow['wetness'].items():
+            iv = _safe_int(v)
+            if iv is not None:
+                merged_wet[k] = max(0, min(100, iv))
+        intl['wetness'] = merged_wet
+    if isinstance(shadow.get('acute_shame'), dict):
+        base_ac = intl.get('acute_shame') if isinstance(intl.get('acute_shame'), dict) else {}
+        merged_ac = dict(base_ac)
+        for k, v in shadow['acute_shame'].items():
+            iv = _safe_int(v)
+            if iv is not None:
+                merged_ac[k] = max(0, min(100, iv))
+        intl['acute_shame'] = merged_ac
     if isinstance(shadow.get('session_orgasms'), dict):
-        intl['session_orgasms'] = {**(intl.get('session_orgasms') or {}), **{k: int(v) for k, v in shadow['session_orgasms'].items()}}
+        base_so = intl.get('session_orgasms') if isinstance(intl.get('session_orgasms'), dict) else {}
+        merged_so = dict(base_so)
+        for k, v in shadow['session_orgasms'].items():
+            iv = _safe_int(v)
+            if iv is not None:
+                merged_so[k] = max(0, iv)
+        intl['session_orgasms'] = merged_so
     if isinstance(shadow.get('climax_held_targets'), list):
         intl['climax_held_targets'] = list(shadow['climax_held_targets'])
     if isinstance(shadow.get('afterglow_turns'), dict):
-        ag_map = dict(intl.get('afterglow_window') or {})
+        ag_map = dict(intl.get('afterglow_window')) if isinstance(intl.get('afterglow_window'), dict) else {}
         for h, t_val in shadow['afterglow_turns'].items():
+            iv_t = _safe_int(t_val)
+            if iv_t is None:
+                continue
             prev_slot = dict(ag_map.get(h)) if isinstance(ag_map.get(h), dict) else {
                 'turns': 0, 'orgasm_count': 0, 'fluid_relief_grace': False, 'aftercare_extended': False,
             }
-            prev_slot['turns'] = max(0, int(t_val or 0))
+            prev_slot['turns'] = max(0, iv_t)
             if prev_slot['turns'] > 0:
-                prev_slot['orgasm_count'] = max(1, int((shadow.get('session_orgasms') or {}).get(h, 1) or 1))
+                so_val = _safe_int((shadow.get('session_orgasms') or {}).get(h), 1)
+                prev_slot['orgasm_count'] = max(1, so_val if so_val is not None else 1)
             ag_map[h] = prev_slot
         intl['afterglow_window'] = ag_map
     if 'scene_active' in shadow:
         intl['scene_active'] = bool(shadow['scene_active'])
-    hp = dict(intl.get('host_phys') or {})
-    if shadow.get('host_climax') is not None:
-        hp['climax'] = max(0, min(100, int(shadow['host_climax'])))
-    if shadow.get('host_desire') is not None:
-        hp['desire'] = max(0, min(100, int(shadow['host_desire'])))
-    if shadow.get('host_refractory') is not None:
-        hp['refractory'] = max(0, min(2, int(shadow['host_refractory'])))
+    hp = dict(intl.get('host_phys')) if isinstance(intl.get('host_phys'), dict) else {}
+    iv_hc = _safe_int(shadow.get('host_climax'))
+    if iv_hc is not None:
+        hp['climax'] = max(0, min(100, iv_hc))
+    iv_hd = _safe_int(shadow.get('host_desire'))
+    if iv_hd is not None:
+        hp['desire'] = max(0, min(100, iv_hd))
+    iv_hr = _safe_int(shadow.get('host_refractory'))
+    if iv_hr is not None:
+        hp['refractory'] = max(0, min(2, iv_hr))
     intl['host_phys'] = hp
     out['intimate'] = intl
 
-    sh_org = shadow.get('orgasm') if isinstance(shadow.get('orgasm'), dict) else {}
+    sh_org = {k: max(0, min(100, iv)) for k, v in (shadow.get('orgasm') or {}).items() if (iv := _safe_int(v)) is not None} if isinstance(shadow.get('orgasm'), dict) else {}
+    sh_des = {k: max(0, min(100, iv)) for k, v in (shadow.get('desire') or {}).items() if (iv := _safe_int(v)) is not None} if isinstance(shadow.get('desire'), dict) else {}
     panels = state.get('panels')
-    if sh_org and isinstance(panels, dict):
+    if (sh_org or sh_des) and isinstance(panels, dict):
         p_copy = copy.deepcopy(panels)
         for h, ov in sh_org.items():
             if isinstance(p_copy.get(h), dict):
-                p_copy[h]['高潮'] = max(0, min(100, int(ov)))
+                p_copy[h]['高潮'] = ov
+        for h, dv in sh_des.items():
+            if isinstance(p_copy.get(h), dict):
+                p_copy[h]['欲望'] = dv
         out['panels'] = p_copy
-    elif sh_org and isinstance(panels, list):
+    elif (sh_org or sh_des) and isinstance(panels, list):
         p_lines = []
         for line in panels:
             if isinstance(line, str):
                 replaced = line
-                for h, ov in sh_org.items():
+                for h in set(sh_org) | set(sh_des):
                     if replaced.lstrip().startswith(f'[{h}]'):
-                        replaced = re.sub(r'(高潮\s*)\d+(%?)', rf'\g<1>{max(0, min(100, int(ov)))}\g<2>', replaced, count=1)
+                        if h in sh_org:
+                            replaced = re.sub(r'(高潮\s*)\d+(%?)', rf'\g<1>{sh_org[h]}\g<2>', replaced, count=1)
+                        if h in sh_des:
+                            replaced = re.sub(r'(欲望\s*)\d+', rf'\g<1>{sh_des[h]}', replaced, count=1)
                         break
                 p_lines.append(replaced)
             else:

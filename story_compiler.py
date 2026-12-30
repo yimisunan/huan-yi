@@ -2101,7 +2101,7 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
                     core_parts.append(_ero_adr_map.get(name, '先前压力仍有余波，来源为突发香艳意外'))
                 else:
                     core_parts.append('先前压力仍有余波，来源为'+save_store.ADRENALINE_SOURCE_LABELS.get(adr_src,'高压事件'))
-            if ac_sh_val >= 45:
+            if ac_sh_val >= save_store.ACUTE_SHAME_ACTIVE:
                 if dep >= 60 and aff >= 45:
                     core_parts.append('此刻瞬时羞耻潮涌，非但未逼退理智，反而在禁忌、体面与刺激的剧烈对冲里燃起滚烫的背德反差快感')
                 elif dep >= 30 and aff >= 45:
@@ -2815,7 +2815,7 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
             somatic_lead.append('纵欲后腰腿仍留细微发软，身处人前只能强撑仪态藏住步态与呼吸破绽')
 
         cap_val = int(dep_caps.get(name, 30) or 30)
-        if (not remote) and (name in room_now) and dep >= cap_val - 5 and cap_val < 100 and dep > 0:
+        if (not remote) and (name in room_now) and dep >= cap_val - save_store.DEPRAVITY_NEAR_LOCK_MARGIN and cap_val < 100 and dep > 0:
             if relevant:
                 flags.append('已逼近阶段上限，只差她本人清醒主动的越界动作或明确请求即可破锁（切忌代她强行越界或借酒/疲惫混过）')
             else:
@@ -2972,6 +2972,8 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
                 '本拍生理焦点', '此刻真实穿着', '早孕', '周期有变化', '身体留痕',
                 '身份已经揭穿', '低好感沉沦锁', '寸止临界', '双人同频',
                 '逼近高潮', '本场已连潮', '阴唇', '淫水', '干涩', '绝顶余韵', '易潮体质',
+                '高潮余韵脱力', '逼近阶段上限', '逼近阶段临界', '连续高压接触',
+                '情欲破堤', '情欲抵至临界', '情欲蓄至临界',
             )
             pinned_fl = []
             opt_fl = []
@@ -5438,7 +5440,7 @@ def _build_post_transgression_dissonance(heroines_here, intl_now, *, panel_map=N
         ag_t, _ = _safe_slot_turns(ag_map, h)
         pm_t, _ = _safe_slot_turns(pm_map, h)
         ac_v = _safe_int(ac_map.get(h), 0)
-        if not (ag_t > 0 or pm_t > 0 or ac_v >= 40):
+        if not (ag_t > 0 or pm_t > 0 or ac_v >= save_store.ACUTE_SHAME_ACTIVE):
             continue
         st_h = pmap.get(h) or {}
         aff_h = _parse_panel_int(st_h.get('好感', '50'), 50)
@@ -7326,6 +7328,7 @@ def build_gate_hint(state, names, *, runtime=None):
     held_set_gh = set(intl_gh.get('climax_held_targets') or ())
     buff_map_gh, _, _, _ = _extract_state_buffs_v3(state)
     ft_gh = mech_gh.get('first_triggers') if isinstance(mech_gh.get('first_triggers'), dict) else {}
+    host_charm_gh = _safe_int((panel_map.get('系统宿主') or {}).get('魅力'), 70)
     out = {}
     for name in names or ():
         row = panel_map.get(name)
@@ -7356,7 +7359,7 @@ def build_gate_hint(state, names, *, runtime=None):
             last_a = _safe_int(sh19_last.get(name), -1) if name in sh19_last else -1
             # 下一拍行动编号为 cur_act_gh + 1；若 last_a >= 0 且 (cur_act_gh + 1) - last_a <= 1 即 cur_act_gh <= last_a 处于冷却
             sh19_seg = '冷却' if (cur_act_gh >= 0 and last_a >= 0 and (cur_act_gh - last_a) < 1) else '可用'
-        ac_seg = '涌动' if _safe_int(ac_map_gh.get(name), 0) >= 45 else '平稳'
+        ac_seg = '涌动' if _safe_int(ac_map_gh.get(name), 0) >= save_store.ACUTE_SHAME_ACTIVE else '平稳'
         ag_turns_gh = _safe_int((ag_map_gh.get(name) or {}).get('turns'), 0) if isinstance(ag_map_gh.get(name), dict) else 0
         ag_seg = '余温中' if ag_turns_gh > 0 else '无'
         wet_gh = _safe_int(wet_map_gh.get(name), 0)
@@ -7371,7 +7374,7 @@ def build_gate_hint(state, names, *, runtime=None):
             lock_seg = '满顶'
         else:
             tier_lbl = {30: '一阶', 60: '二阶', 90: '三阶'}.get(cap, '一阶')
-            lock_seg = f'{tier_lbl}临锁待破' if dep >= cap - 5 else f'{tier_lbl}正常'
+            lock_seg = f'{tier_lbl}临锁待破' if dep >= cap - save_store.DEPRAVITY_NEAR_LOCK_MARGIN else f'{tier_lbl}正常'
         wall_seg = '高墙' if (shame >= 90 and dep < 10) else '松动'
         coy = '锁定' if res >= 30 else '可过'
         cons = '达标' if ((aff >= 65 and dep >= 20) or (aff >= 75 and dep >= 15)) else '未达'
@@ -7429,6 +7432,17 @@ def build_gate_hint(state, names, *, runtime=None):
                     entry['周期相'] = _cyc_seg_labels[_hp_gh]
         if name in held_set_gh:
             entry['悬停'] = '临界悬停'
+        charm_bt_fl_gh, humil_bt_fl_gh = ic.compute_breakthrough_floors(host_charm_gh, dep)
+        min_bt_fl_gh = min(charm_bt_fl_gh, humil_bt_fl_gh)
+        if des < 100 and des >= min_bt_fl_gh - 10:
+            if des >= humil_bt_fl_gh and des >= charm_bt_fl_gh:
+                entry['破欲'] = '压迫/羞辱皆可'
+            elif des >= charm_bt_fl_gh:
+                entry['破欲'] = '魅力压迫可破'
+            elif des >= humil_bt_fl_gh:
+                entry['破欲'] = '心理羞辱可破'
+            else:
+                entry['破欲'] = '叠加刺激可破'
         _tp_gh = _safe_int((intl_gh.get('tipsy_turns') or {}).get(name), 0)
         if _tp_gh > 0:
             _hd_gh = ic.is_heavy_drunk(state, name, cur_sta=sta_gh, actor_buffs=(buff_map_gh.get(name) or ()), tipsy_turns=_tp_gh)
@@ -7656,8 +7670,8 @@ def build_settlement_spec(root, state, projection, text, selected, resolved_op, 
             'C烈度_轻度(挑逗/近压/亲密A轻触)、C烈度_中度(亲吻/隔衣贴合/轻敏触)、C烈度_深度(褪衣/敏带/口交限C)、C烈度_重度(性交/强破限C)；'
             '高潮_轻度累积(爱抚喘息)、高潮_中度累积(密集快感)、高潮_重度累积(临界未泄)、触发高潮_绝顶清算(仅正文实泄/潮吹才打)；'
             '刺激_视觉(走光/凝视)、刺激_嗅觉(贴颈/体香)、刺激_听觉(耳语/喘息)、刺激_物理(亲密抚触；礼仪扶人禁)；'
-            '临界突破_魅力压迫(魅力破欲80)、临界突破_心理羞辱(羞辱破80)；'
-            '外射_体表面部(体外不进受孕)、心理破冰_暧昧试探(羞>70见破冰闸)；验孕只写实际完成的动作，结果和知情人由引擎记录；其余羞耻特殊标签见sys.shame；'
+            '临界突破_魅力压迫(破欲闸)、临界突破_心理羞辱(破欲闸)；'
+            '外射_体表面部(体外免孕)、心理破冰_暧昧试探(见破冰闸)；验孕只写实际完成的动作，结果和知情人由引擎记录；其余羞耻特殊标签见sys.shame；'
             '消耗_轻微焦虑(心虚防备)、消耗_日常劳作(奔波/失眠)、消耗_剧烈抗拒(剧烈挣扎)；'
             '深度操控_首次/重复：她清醒愿意但害羞迟疑，被引导后顺从，须引她原话；'
             'VIGILANCE（专指徐承邺监控；女主盘问/起疑禁打走mind_updates；外地无外传渠道禁目击/异常行迹）：目击确认(撞见)、异常行迹(向承邺侧露馅)、'
@@ -7866,9 +7880,9 @@ def build_settlement_spec(root, state, projection, text, selected, resolved_op, 
         'attr_max': 100,
         '苏婉青_好感_max': 95 if bool(mech_s2.get('su_affection_85_unlocked')) else 85,
         '羞耻_min': 0,
-        '沈知韫_堕落_max': int(dep_caps_s2.get('沈知韫', 29) or 29),
-        '徐念薇_堕落_max': int(dep_caps_s2.get('徐念薇', 29) or 29),
-        '苏婉青_堕落_max': int(dep_caps_s2.get('苏婉青', 29) or 29),
+        '沈知韫_堕落_max': int(dep_caps_s2.get('沈知韫', 30) or 30),
+        '徐念薇_堕落_max': int(dep_caps_s2.get('徐念薇', 30) or 30),
+        '苏婉青_堕落_max': int(dep_caps_s2.get('苏婉青', 30) or 30),
     }
 
     user_context = {
@@ -7938,7 +7952,7 @@ def build_settlement_spec(root, state, projection, text, selected, resolved_op, 
                 'gate_hint 仅为分段闸门提示（无精确数值）：好感段 低<30/中30-59/高≥60；被动段 凡人/洞察/滤镜/瓦解/深渊支配（滤镜起破冰窗口延至羞耻>55）；'
                 '体力段 充沛/消耗/倦怠/断电/透支见底（倦怠应给减负选项，断电禁高负荷，透支见底只留无负荷与照料）；'
                 '羞耻段 高>70/中40-70/低<40；破冰 可用(常规羞耻>70或滤镜起>55且未冷却)/冷却/超窗(冷却或超窗禁报心理破冰_暧昧试探)；瞬羞 涌动/平稳；'
-                '欲望段 低<30/中30-59/平台60-79/临界≥80（仅平台/临界且有压迫或羞辱正文时可报临界突破_*）；'
+                '欲望段 低<30/中30-59/平台60-79/临界≥80（临界突破_*以按需出现的破欲字段为准：压迫/羞辱皆可、魅力压迫可破或叠加刺激可破且正文有压迫/羞辱实证时可报）；'
                 '高潮段 低<40/中40-79/临界≥80（临界未泄报重度累积，实泄才报绝顶清算；悬停=临界悬停时未实泄禁报绝顶清算）；'
                 '余温 余温中/无（余温中时照料优先走余温链路）；湿润段 干爽/濡湿/泛滥；'
                 '体液锁 满胀/余韵/无；首射 未破/已破（首次内射由引擎自动升级派生，正文实写内射/灌进深处即报常规内射或初次内射）；'
@@ -7948,7 +7962,7 @@ def build_settlement_spec(root, state, projection, text, selected, resolved_op, 
                 '堕落段 初裂<30/松动30-59/沉沦60-89/深渊≥90；'
                 '阶梯锁 一/二/三阶临锁待破分别对应主动破锁_30/60/90阶梯（仅临锁待破且正文有她清醒主动越界动作或明确请求时可报对应一阶；正常或满顶禁报）；'
                 '防线 高墙(羞耻≥90且堕落<10)/松动；欲拒还迎 锁定=芥蒂≥30；合意沉沦 未达=高好感门槛未达。'
-                '隐藏态按需出现：微醺=轻度微醺时可正常报暧昧与欲拒还迎但禁报30/60/90破锁，重度醉意禁借醉强推；激发/面具/自渎余韵/打断重燃与intimate.noise_level仅反映当前氛围，按正文实证如实标注inter_heroine_deltas与keepsake_updates。'
+                '隐藏态按需出现：微醺=轻度微醺不硬禁清醒主动破锁与欲拒还迎，重度醉意禁借醉强推与破锁；激发/面具/自渎余韵/打断重燃与intimate.noise_level仅反映当前氛围，按正文实证如实标注inter_heroine_deltas与keepsake_updates。'
                 '心绪余震/修复窗/怨怼档与npc_mind_brief呈现当前在场角色已有余绪、牵挂与印象：填director_echo.mind_updates时优先提炼本幕未出口的情欲动摇、体面破绽、吃味嫉妒或心结转折，避免复读旧印象。'
                 '只用于避免为不可用的闸找证据，不得据此编造证据，也不改任何结算规则。'
             )

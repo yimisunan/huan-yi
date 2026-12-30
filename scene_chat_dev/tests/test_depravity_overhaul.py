@@ -171,14 +171,22 @@ class DepravityOverhaulTests(unittest.TestCase):
             admitted = sp._admit_tags(ic, [tag30], who, txt, facts, 'C', True)
             self.assertEqual(admitted, [], f'Expected breakthrough BLOCKED for: {txt} (facts={facts})')
 
-        # Sobriety / fatigue / stop hard gates in _gate_relations still hold
+        # Sobriety (heavy drunk) / fatigue hard gates in _gate_relations still hold; mild tipsy no longer hard-blocks
         st, _, _ = self._load()
         st['panels']['沈知韫']['堕落'] = 28
         txt = '沈知韫主动吻住了徐志北的唇。'
         msgs = [{'kind': 'action', 'speaker': '沈知韫', 'text': txt}]
         facts = _make_facts(msgs, ['沈知韫'], category='C', intimate=True)
+
+        def _make_heavy_drunk(s):
+            s['intimate']['tipsy_turns']['沈知韫'] = 3
+            s['panels']['沈知韫']['体力'] = 30
+            s.setdefault('buffs', {}).setdefault('actors', {})['沈知韫'] = [
+                {'name': '烈酒', 'modifier': 'wine', 'turns': 2}
+            ]
+
         for label, mutator in (
-            ('tipsy', lambda s: s['intimate']['tipsy_turns'].__setitem__('沈知韫', 1)),
+            ('heavy_drunk', _make_heavy_drunk),
             ('low_stamina', lambda s: s['panels']['沈知韫'].__setitem__('体力', 15)),
         ):
             st_c = json.loads(json.dumps(st))
@@ -186,6 +194,12 @@ class DepravityOverhaulTests(unittest.TestCase):
             grp = {'affection_events': {}, 'depravity_events': {'沈知韫': [tag30]}, 'shame_events': {}, 'ds_events': {}}
             sp._gate_relations(ic, grp, facts, st_c, 'C', True, [])
             self.assertNotIn(tag30, grp['depravity_events'].get('沈知韫', []), f'{label} must block breakthrough')
+
+        st_mild = json.loads(json.dumps(st))
+        st_mild['intimate']['tipsy_turns']['沈知韫'] = 1
+        grp_mild = {'affection_events': {}, 'depravity_events': {'沈知韫': [tag30]}, 'shame_events': {}, 'ds_events': {}}
+        sp._gate_relations(ic, grp_mild, facts, st_mild, 'C', True, [])
+        self.assertIn(tag30, grp_mild['depravity_events'].get('沈知韫', []), 'mild tipsy without blackout must allow sober breakthrough')
 
     # 3. P0-2 & P0-3: Tightening DEPRAVITY_01/02/07/08/10 + DEPRAVITY_03 catalog/budget strip + breakthrough priority
     def test_03_tighten_loose_tags_and_budget_priority(self):

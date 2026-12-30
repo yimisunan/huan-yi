@@ -96,6 +96,27 @@ ACTORS = ('徐志北', '沈知韫', '苏婉青', '徐念薇', '徐承邺')
 PRESENCE_ORDER = ('沈知韫', '徐念薇', '苏婉青', '徐志北')
 VIGILANCE_TARGETS = ('沈知韫', '苏婉青', '徐念薇', '徐志北')
 MICRO_STATES = ('momentary_ease', 'residual_tension', 'confusion_debt')  # Active short-lived psychological aftershock flags synced with npc_mind & lifecycle.micro.
+
+# Single-source tier constants shared across Stage 1/2 compiler, injection_core, voice_director & UI export.
+ACUTE_SHAME_ACTIVE = 45
+ACUTE_SHAME_PEAK = 50
+DEPRAVITY_NEAR_LOCK_MARGIN = 8
+DESIRE_TIERS = {
+    'subtle': 20,
+    'mild': 30,
+    'warm': 50,
+    'plateau': 60,
+    'high': 70,
+    'critical': 80,
+    'peak_voice': 90,
+    'max': 100,
+}
+ATTR_TIER_THRESHOLDS = {
+    'acute_shame_active': ACUTE_SHAME_ACTIVE,
+    'acute_shame_peak': ACUTE_SHAME_PEAK,
+    'depravity_near_lock_margin': DEPRAVITY_NEAR_LOCK_MARGIN,
+    'desire': DESIRE_TIERS,
+}
 _BUFF_WASHABLE_RE = re.compile(r'秘油|温流|精油|凝胶|药膏|涂抹|外敷|润肤|护手|冷萃|芦荟|退红')
 LEGACY_HOST_SKILL_MAP = {
     'biz_radar': 'biz_mastery',

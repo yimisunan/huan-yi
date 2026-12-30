@@ -10,6 +10,16 @@ import json
 import re
 from pathlib import Path
 
+try:
+    import save_store as _vd_save_store
+except Exception:
+    _vd_save_store = None
+
+_VD_DESIRE_TIERS = getattr(_vd_save_store, 'DESIRE_TIERS', {
+    'subtle': 20, 'mild': 30, 'warm': 50, 'plateau': 60, 'high': 70, 'critical': 80, 'peak_voice': 90, 'max': 100,
+})
+_VD_ACUTE_SHAME_ACTIVE = int(getattr(_vd_save_store, 'ACUTE_SHAME_ACTIVE', 45) or 45)
+
 VOICED_HEROINES = ('沈知韫', '苏婉青', '徐念薇')
 VALID_MODES = ('off', 'smart', 'always')
 VALID_PROVIDERS = ('follow_settlement', 'custom_api', 'antigravity')
@@ -237,13 +247,13 @@ def build_heroine_desire_voice_tiers(panels, cast: list[str] | tuple[str, ...] |
             des = int(row.get('欲望', 0) or 0)
         except (TypeError, ValueError):
             continue
-        if sta <= 35 or des < 30:
+        if sta <= 35 or des < _VD_DESIRE_TIERS['mild']:
             continue
-        if des >= 90:
+        if des >= _VD_DESIRE_TIERS['peak_voice']:
             out[h] = {'tier': 'peak', 'cue': '临界溃堤：气息急促微哑、压不住轻颤，仍须100%忠于原词并尊重停手'}
-        elif des >= 70:
+        elif des >= _VD_DESIRE_TIERS['high']:
             out[h] = {'tier': 'high', 'cue': '情潮翻涌：声线微颤、尾音发软发哑（保留本人声线脊梁反差）'}
-        elif des >= 50:
+        elif des >= _VD_DESIRE_TIERS['warm']:
             out[h] = {'tier': 'warm', 'cue': '暗涌初起：可偶带轻顿或压抑微喘，维持表面克制'}
         else:
             out[h] = {'tier': 'mild', 'cue': '微温略怯：尾音轻半度、偶有半拍微顿，保持日常克制不喘息'}
@@ -327,7 +337,7 @@ def build_heroine_shame_voice_tiers(
             continue
         if sta <= 35:
             continue
-        if ac_val >= 45:
+        if ac_val >= _VD_ACUTE_SHAME_ACTIVE:
             if dep >= 60:
                 out[h] = {
                     'tier': 'acute_contrast',
