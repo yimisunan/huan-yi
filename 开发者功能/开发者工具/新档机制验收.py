@@ -265,7 +265,7 @@ def check_actions(root):
         (msg('徐志北按住徐念薇的后颈。'),[zero,hit,zero]),
         (msg('我轻抚苏婉青的唇角。'),[zero,zero,hit]),
         (msg('我轻触沈知韫的足踝和徐念薇的腕骨。'),[hit,hit,zero]),
-        (msg('我轻吻沈知韫的脚踝和徐念薇的手腕。'),[(5,14,0,5),(5,14,0,5),zero]),
+        (msg('我轻吻沈知韫的脚踝和徐念薇的手腕。'),[(5,18,0,5),(5,18,0,5),zero]),
         (msg('我按住徐念薇的颈后。'),[zero,hit,zero]),
         (msg('我轻触沈知韫的耳垂。'),[hit,zero,zero]),
         (msg('我轻触苏婉青的锁骨。'),[zero,zero,hit]),
@@ -1404,8 +1404,10 @@ def check_pace(root,store,seed,submit,local,read):
                     if n in hits:assert w>old or w==100
                     else:assert w==max(0,old-(10 if level>=2 else 15)) and not it['scene_active'],(who,level,mode,curve)
                     assert not it['traces'][who] and it['attire'][who]['state']=='neat'
-                if who!='苏婉青' and level in (0,2):
+                if who=='沈知韫' and level in (0,2):
                     assert curve=={'idle':([5,0,0,0,0],[10,0,0,0,0]),'single':([5,24,9,0,0],[10,39,29,19,9]),'repeat':([5,24,43,62,47],[10,39,68,97,87]),'stop':([5,24,43,28,13],[10,39,68,58,48])}[mode][level//2],(who,curve)
+                elif who=='徐念薇' and level in (0,2):
+                    assert curve=={'idle':([5,0,0,0,0],[10,0,0,0,0]),'single':([5,29,14,0,0],[10,44,34,24,14]),'repeat':([5,29,53,77,62],[10,44,78,100,90]),'stop':([5,29,53,38,23],[10,44,78,68,58])}[mode][level//2],(who,curve)
                 print(who,level,mode,curve)
     print('P02 local curves, four inputs, four tiers, three people PASS',flush=True)
     for key in ('normal','maintain'):

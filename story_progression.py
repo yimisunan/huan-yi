@@ -5809,6 +5809,72 @@ def _verified_keepsakes(items, messages, room, *, player_location=''):
     return verified
 
 
+_ITEM_TAIL_RE = re.compile(
+    r'(热敷贴|暖贴|滴露|蜜露|秘露|秘油|香烛|香囊|眼罩|丝带|冰酒|凝膏|凝露|凝胶|薄片|晶胶|微珠|微晶|喷雾|秘戒|药剂|扳指|吊坠|手串|玉佩|神匣|熏香|沉香|精油)$'
+)
+_ITEM_DESC_MAT_RE = re.compile(
+    r'(?:薄片|晶胶|微珠|微晶|滴露|蜜露|秘露|秘油|香烛|香囊|扳指|吊坠|手串|玉佩|眼罩|丝带|冰酒|凝膏|凝露|凝胶|喷雾|秘戒|药剂|神匣|熏香|沉香|精油)'
+)
+_ITEM_NON_FACT_RE = re.compile(
+    r'如果|假如|假设|倘若|要是|打算|准备|计划|正要|将要|就要|试图|差点|险些|'
+    r'昨天|昨晚|上次|当年|从前|以前|曾经|回忆|记得|梦里|转述|听说|提到|提起|说过|说起|'
+    r'照片|画中|录像|电影|小说|选项|台词|剧本|[？?]'
+)
+_ITEM_NEG_USE_RE = re.compile(
+    r'没有(?:使用|用|动用|拿出|取出|捻碎|捏碎|启用|启动|激活|催动|布下|点燃|释放|涂|抹|喝|服|戴|扫过|透视|贴上)|'
+    r'未(?:使用|动用|启用|启动|激活|催动|曾使用|曾动用|能用上|能用)|'
+    r'没(?:用上|动用|启用|启动|激活|催动|拿出来|取出来|能用|敢用|再用|去用)|'
+    r'并未(?:使用|动用|启用|启动|激活|催动|取出|拿出)|不曾(?:使用|动用|启用)|'
+    r'最终没有|还是没用|放弃(?:使用|动用)|打消.{0,4}念头|收了回去|收回口袋|按捺住没|拒绝(?:使用|动用)|不想(?:使用|用|动用)|不打算(?:使用|用)|暂不用|先不用|别用'
+)
+_ZONE_HOST_VERB_RE = re.compile(
+    r'用上|使用了|捻碎|捏碎|一捻|轻捻|捻进|捻开|捻化|一搓|搓碎|搓散|搓开|化作虚无|化为虚无|融散|挥发|飘散|散入|漫开|'
+    r'启用|启动|激活|布下|贴上|喝下|服下|张开|扫过|掠过|透视|对准|照向|贴近|轻叩|按压|触发|晃动|开启|释放|'
+    r'点燃|燃起|焚起|喷洒|抹开|渗入|摩挲|转了转|转动|盘玩|催动|运转'
+)
+_HOST_LAW_VERB_RE = re.compile(
+    r'调息|护持|运息|稳住气息|凝神|收息|平复|催动|运转|握住|轻触|启用|启动|激活|用上|使用|'
+    r'转了转|轻转|转动|摩挲|轻摩|抚过|盘玩|暗中运转|暗自运转|默运|提气|吐纳|静心'
+)
+
+
+def _item_prose_keys(item, spec=None):
+    """Build literary-friendly keys (id, full/base name, short compound & material nouns) for prose verification."""
+    raw_name = str(item.get('name') or '').strip()
+    base_name = raw_name.split('（')[0].strip()
+    spec_name = str((spec or {}).get('name') or '').strip() if isinstance(spec, dict) else ''
+    keys = [k for k in (item.get('id', ''), raw_name, base_name, spec_name) if k]
+    m_tail = _ITEM_TAIL_RE.search(base_name)
+    if m_tail:
+        tail = m_tail.group(1)
+        keys.append(tail)
+        if len(base_name) >= 4 and len(tail) == 2 and not base_name.startswith(tail):
+            keys.append(base_name[:2] + tail)
+    desc_txt = str(item.get('desc') or '')
+    for m_mat in _ITEM_DESC_MAT_RE.finditer(f'{base_name} {desc_txt}'):
+        keys.append(m_mat.group(0))
+    return tuple(dict.fromkeys(k for k in keys if len(k) >= 2))
+
+
+def _valid_item_windows(text):
+    """Yield 1-sentence and adjacent 2-sentence windows composed strictly of non-negated, non-hypothetical clauses."""
+    raw_sents = [s.strip() for s in re.split(r'[。！？；;\n]', str(text or '')) if s.strip()]
+    valid_flags = [not (_ITEM_NON_FACT_RE.search(s) or _ITEM_NEG_USE_RE.search(s)) for s in raw_sents]
+    for i, s in enumerate(raw_sents):
+        if not valid_flags[i]:
+            continue
+        yield s
+        if i + 1 < len(raw_sents) and valid_flags[i + 1]:
+            yield s + '。' + raw_sents[i + 1]
+
+
+def _strip_item_keys(text, keys):
+    out = str(text or '')
+    for k in sorted(keys, key=len, reverse=True):
+        out = out.replace(k, '')
+    return out
+
+
 def _target_item_result(engine, op, item, messages, present, facts):
     """Actor consumables need a named recipient and an actual use before stock or buffs move."""
     effect = str(item.get('system_effect') or '')
@@ -5826,51 +5892,47 @@ def _target_item_result(engine, op, item, messages, present, facts):
                 or bool(target_object)
             )
             if not ok_host_target:
-                return dict(item_id=op['item_id'],item_name=item['name'],target=target,target_object=target_object,result='unconfirmed')
+                return dict(item_id=op['item_id'],item_name=item['name'],target=target,target_object=target_object,scope=spec['scope'],result='unconfirmed')
         if spec['scope']=='zone':
             ok_zone_target = (
                 target in ('','室内','室内氛围','当前场景')
                 or target_kind == 'zone'
             )
             if not ok_zone_target:
-                return dict(item_id=op['item_id'],item_name=item['name'],target=target,target_object=target_object,result='unconfirmed')
+                return dict(item_id=op['item_id'],item_name=item['name'],target=target,target_object=target_object,scope=spec['scope'],result='unconfirmed')
+        zh_keys = _item_prose_keys(item, spec)
         for m in messages:
             if m['kind'] not in ('action','narration'):
                 continue
-            for c in re.split('[。！？；\n]',m['text']):
-                if (not engine._NOT_FACT.search(c) and not re.search('没有|未|拒绝|不想',c)
-                        and any(k and k in c for k in (item['id'], item['name'].split('（')[0], spec.get('name', '')))
-                        and re.search('用上|使用了|捻碎|捏碎|启用|启动|激活|布下|贴上|喝下|服下|张开|扫过|掠过|透视|对准|照向|贴近|轻叩|按压|触发|晃动|开启|释放',c)):
-                    return None
-        return dict(item_id=op['item_id'],item_name=item['name'],target=target,target_object=target_object,result='unconfirmed')
+            for win in _valid_item_windows(m.get('text', '')):
+                if any(k in win for k in zh_keys):
+                    win_no_k = _strip_item_keys(win, zh_keys)
+                    if _ZONE_HOST_VERB_RE.search(win_no_k):
+                        return None
+        return dict(item_id=op['item_id'],item_name=item['name'],target=target,target_object=target_object,scope=spec['scope'],result='unconfirmed')
     if save_store.is_host_law_effect(effect):
         ok_hl_target = target in ('', '徐志北', '系统宿主', '自身', '自己') or target_kind == 'self'
         if not ok_hl_target:
-            return dict(item_id=op['item_id'], item_name=item['name'], target=target, target_object=target_object, result='unconfirmed')
-        hl_base = str(item.get('name') or '').split('（')[0].strip()
-        hl_keys = tuple(k for k in (item.get('id', ''), hl_base) if k)
+            return dict(item_id=op['item_id'], item_name=item['name'], target=target, target_object=target_object, scope='host_law', result='unconfirmed')
+        hl_keys = _item_prose_keys(item, None)
         for m in messages:
             if m.get('kind') not in ('action', 'narration'):
                 continue
             m_spk = str(m.get('speaker') or '')
             if m.get('kind') == 'action' and m_spk and m_spk != '徐志北':
                 continue
-            for c in re.split('[。！？；\n]', str(m.get('text') or '')):
-                if engine._NOT_FACT.search(c) or re.search('没有|未|拒绝|不想', c):
-                    continue
-                c_no_hl = c
-                for k_hl in hl_keys:
-                    c_no_hl = c_no_hl.replace(k_hl, '')
-                if any(k in c for k in hl_keys) and re.search('调息|护持|运息|稳住气息|凝神|收息|平复|催动|运转|握住|轻触|启用|启动|激活|用上|使用', c_no_hl):
+            for win in _valid_item_windows(m.get('text', '')):
+                win_no_hl = _strip_item_keys(win, hl_keys)
+                if any(k in win for k in hl_keys) and _HOST_LAW_VERB_RE.search(win_no_hl):
                     return None
-                if (m_spk == '徐志北' or (re.search(r'(?:徐志北|他|我)', c_no_hl) and not any(h in c for h in save_store.HEROINES))) and re.search('调息|运息|吐纳回气', c_no_hl):
+                if (m_spk == '徐志北' or (re.search(r'(?:徐志北|他|我|你)', win_no_hl) and not any(h in win for h in save_store.HEROINES))) and re.search('调息|运息|吐纳回气', win_no_hl):
                     return None
-        return dict(item_id=op['item_id'], item_name=item['name'], target=target, target_object=target_object, result='unconfirmed')
+        return dict(item_id=op['item_id'], item_name=item['name'], target=target, target_object=target_object, scope='host_law', result='unconfirmed')
     if not spec and item.get('usage_mode')!='consumable_target':
         return None
     if not spec and (target_kind in ('self', 'zone', 'object') or bool(target_object) or target in ('徐志北', '自身', '室内', '室内氛围', '当前场景')):
         return None
-    outcome = dict(item_id=op['item_id'],item_name=item['name'],target=target,result='unconfirmed')
+    outcome = dict(item_id=op['item_id'],item_name=item['name'],target=target,scope='actor',result='unconfirmed')
     if target not in present or target not in save_store.HEROINES:
         return outcome
     item_name = str(item.get('name') or '')
@@ -5883,13 +5945,12 @@ def _target_item_result(engine, op, item, messages, present, facts):
         outcome['result']='refused'
         return outcome
     item_keys = tuple(dict.fromkeys(k for k in (item_name, item.get('id', ''), base_name) if k))
-    m_tail = re.search(r'(热敷贴|暖贴|滴露|蜜露|秘露|秘油|香烛|眼罩|丝带|冰酒|凝膏|凝露|凝胶|薄片|微珠|微晶|喷雾|香囊|秘戒|药剂)$', base_name)
-    item_ref_keys = item_keys + ((m_tail.group(1),) if (m_tail and m_tail.group(1) not in item_keys) else ())
+    item_ref_keys = _item_prose_keys(item, spec)
     refuse_re = re.compile(r'拒绝|不要|不必|不用|推开|不喝|没喝|没用|不肯|摇头|别用|别碰|挡开|避开')
     item_refuse_cue_re = re.compile(r'这药|这油|这露|这酒|这东西|这个道具|别涂|别抹|别滴|别喝|不喝|没喝|没用|别用')
     unrelated_refuse_re = re.compile(r'箱子|纸箱|快递|搬|拎|干活|操心|打扫|做饭|开门|送客|手腕|膝盖')
     apply_verb_re = re.compile(
-        r'启用|启动|激活|轻捻|按下|触发|戴上|缠上|点燃|翻转|倒转|涂上|涂在|涂了|抹在|抹上|抹过|'
+        r'启用|启动|激活|轻捻|一捻|按下|触发|戴上|缠上|点燃|翻转|倒转|涂上|涂在|涂了|抹在|抹上|抹过|'
         r'用上|用掉|使用了|喷在|喷上|敷在|敷上|贴上|喝了|喝下|饮下|吞下|吃了|吃下|服下|'
         r'擦在|擦上|擦过|拂过|蹭在|蹭上|蹭过|揉开|抹开|涂开|点上|滴在|滴了|渗在|渗入|渗进|沁入|沾在|沾上|洒在|洒上|含住'
     )
@@ -5922,16 +5983,17 @@ def _target_item_result(engine, op, item, messages, present, facts):
                 not sentence_refused_item
                 and m['kind'] != 'dialogue'
                 and target_matched
-                and has_item_key
-                and not engine._NOT_FACT.search(sentence)
+                and has_item_ref
+                and not _ITEM_NON_FACT_RE.search(sentence)
+                and not _ITEM_NEG_USE_RE.search(sentence)
                 and not re.search(r'想(?:涂|抹|滴|贴|敷|擦|用|塞|戴|绑)|企图|未能|没能', sentence)
             ):
                 if item.get('catalog_id') == 'SHOP-025':
                     if re.search(r'启用|启动|激活|轻捻|按下|触发', sentence):
                         applied_hit = (index, seq_pos, sentence[:160])
-                elif apply_verb_re.search(sentence):
+                elif apply_verb_re.search(_strip_item_keys(sentence, item_ref_keys)):
                     applied_hit = (index, seq_pos, sentence[:160])
-            if has_item_key:
+            if has_item_ref:
                 last_item_mention_idx = index
     if applied_hit is not None and (refused_hit is None or applied_hit[1] > refused_hit[1]):
         outcome.update(result='applied', message_index=applied_hit[0], evidence=applied_hit[2])
@@ -6533,6 +6595,53 @@ def _boundary_stop_rows(facts, target):
             and r.get('initiator') == target and not r.get('player_pause')]
 
 
+def _locate_quote_msg_index(messages, quote):
+    """Locate the earliest visible message index matching `quote` for temporal stop ordering."""
+    if not messages or not quote:
+        return None
+    q = str(quote).strip()
+    if not q:
+        return None
+    q_norm = re.sub(r'\s+', '', re.sub(r'｛([^｜｝]*)｜[^｝]*｝', r'\1', q))
+    probe = q_norm[:24] if len(q_norm) > 24 else q_norm
+    for idx, m in enumerate(messages):
+        if not isinstance(m, dict) or m.get('kind') not in ('action', 'narration', 'dialogue', 'thought'):
+            continue
+        raw = str(m.get('text') or '')
+        if q in raw:
+            return idx
+        norm = re.sub(r'\s+', '', re.sub(r'｛([^｜｝]*)｜[^｝]*｝', r'\1', raw))
+        if q_norm and (q_norm in norm or (len(probe) >= 8 and probe in norm)):
+            return idx
+    return None
+
+
+def _stop_before(facts, target, msg_idx=None, *, boundary_only=False):
+    """Return stop rows for `target` that occurred at or before `msg_idx` (conservative when `msg_idx` is None)."""
+    rows = _boundary_stop_rows(facts, target) if boundary_only else [
+        r for r in facts if r.get('kind') == 'stop' and r.get('heroine') == target
+    ]
+    if msg_idx is None:
+        return rows
+    out = []
+    for r in rows:
+        s_idx = r.get('message_index')
+        if s_idx is None or int(s_idx) <= int(msg_idx):
+            out.append(r)
+    return out
+
+
+_CORROBORATE_REACT_RE = re.compile(
+    r'喘息|轻喘|低喘|娇喘|呼吸.{0,6}(?:乱|促|重|沉|滞|急|软|紧|紊乱)|气息.{0,6}(?:乱|促|软|颤|紧)|'
+    r'发软|腿软|脚软|软得|发虚|轻颤|微颤|发颤|一颤|战栗|哆嗦|潮红|泛红|绯红|羞红|红透|滚烫|发烫|'
+    r'脸热|耳热|脸红|过电|酥麻|起伏|夹紧|并拢|蜷紧|咬唇|咬紧|软声|低哑|失声|撑不住|受不住|心跳|热意|热潮|烧进|燥热|失力|力气.{0,4}(?:散|抽空|卸)|湿润|水意|湿滑|失守|迷离|春情'
+)
+_CORROBORATE_NEG_REACT_RE = re.compile(
+    r'(?:并未|没有|没|不曾|毫不)(?:动容|反应|脸红|泛红|发颤|发软|喘息|乱|失态)|'
+    r'神色如常|神色平静|毫无波澜|面不改色|心跳平稳|呼吸平稳'
+)
+
+
 def _active_initiative(row, target):
     if row['initiator'] != target or not row['occurred'] or row['result'] != 'confirmed':
         return False
@@ -7046,10 +7155,11 @@ _HOST_CHARM_NEG_RE = re.compile(
 )
 
 
-def _admit_tags(engine, tags, target, quote, facts, category, intimate, grade_out=None, moved=False, interrupted=False, scene_text='', xcy_abroad=None):
+def _admit_tags(engine, tags, target, quote, facts, category, intimate, grade_out=None, moved=False, interrupted=False, scene_text='', xcy_abroad=None, messages=None):
     """Use the original clause even if the submitted substring omits negation or subject."""
     matched = []
     fallback = False
+    quote_msg_idx = _locate_quote_msg_index(messages, quote)
     for row in facts:
         if target != '系统宿主' and row['heroine'] != target:
             continue
@@ -7070,11 +7180,13 @@ def _admit_tags(engine, tags, target, quote, facts, category, intimate, grade_ou
         r.get('heroine') == target and r.get('occurred') and r.get('kind') in ('touch', 'sense', 'peak')
         for r in facts
     )
+    _quote_has_stop_words = bool(re.search(r'停下来|停手|住手|放开我|到此为止|不要了|别再?[碰摸吻按]', quote))
+    _boundary_stopped_now = bool(_stop_before(facts, target, quote_msg_idx, boundary_only=True))
     if (not matched and not interrupted and target in save_store.HEROINES
-            and not _boundary_stop_rows(facts, target)
+            and not _boundary_stopped_now
             and not _quote_hit_blocked
             and not _all_blocked_no_confirmed
-            and not re.search(r'停下来|停手|住手|放开我|到此为止|不要了|别再?[碰摸吻按]', quote)):
+            and not _quote_has_stop_words):
         qfacts = engine.action_facts(
             [{'kind': 'action', 'speaker': '徐志北', 'text': quote}], [target])
         matched = [r for r in qfacts
@@ -7084,6 +7196,58 @@ def _admit_tags(engine, tags, target, quote, facts, category, intimate, grade_ou
             if r['kind'] == 'touch':
                 r['eligible'] = engine.permitted_contact(r, category, intimate)
         fallback = bool(matched)
+    # 同幕已确认事实互证（Grade A）：副模型摘录可见的「女主生理/情动反应句」作为 evidence 时，
+    # 若本幕已有未经叫停切断的已确认 touch/sense/peak 事实，则用同幕事实互证放行（不动主动破锁/射精/实泄硬门禁）。
+    if (not matched and not interrupted
+            and not _quote_hit_blocked
+            and not _all_blocked_no_confirmed
+            and not _quote_has_stop_words
+            and not _CORROBORATE_NEG_REACT_RE.search(quote)):
+        if (target in save_store.HEROINES
+                and not _boundary_stopped_now
+                and (_CORROBORATE_REACT_RE.search(quote)
+                     or engine._HEROINE_REACT_STRICT_RE.search(quote)
+                     or _COY_SOFT_CUE_RE.search(quote))):
+            _stop_indices = [
+                r.get('message_index') for r in facts
+                if r.get('kind') == 'stop' and r.get('heroine') == target
+            ]
+            _has_input_stop = any(si is None for si in _stop_indices)
+            if not _has_input_stop:
+                _cand = []
+                for r in facts:
+                    if r.get('heroine') != target or not r.get('occurred') or r.get('result') != 'confirmed':
+                        continue
+                    if r.get('kind') not in ('touch', 'sense', 'peak'):
+                        continue
+                    if quote_msg_idx is not None:
+                        r_idx = r.get('message_index')
+                        if r_idx is not None and int(r_idx) > int(quote_msg_idx) + 1:
+                            continue
+                        if r_idx is not None and any(
+                            si is not None and int(r_idx) < int(si) <= int(quote_msg_idx)
+                            for si in _stop_indices
+                        ):
+                            continue
+                    elif _stop_indices:
+                        continue
+                    _cand.append(r)
+                if _cand:
+                    matched = _cand
+                    fallback = False
+        elif (target == '系统宿主'
+              and engine._event_tag('HOST_02') in tags
+              and (_CORROBORATE_REACT_RE.search(quote) or engine._HOST_AROUSAL_RE.search(quote))):
+            _cand_host = []
+            for r in facts:
+                if r.get('kind') != 'touch' or not r.get('occurred') or r.get('result') != 'confirmed':
+                    continue
+                if quote_msg_idx is not None and r.get('message_index') is not None and int(r['message_index']) > int(quote_msg_idx) + 1:
+                    continue
+                _cand_host.append(r)
+            if _cand_host:
+                matched = _cand_host
+                fallback = False
     touch = [r for r in matched if r['kind']=='touch']
     rank = max((r['rank'] for r in touch),default=0)
     limit = 4 if category=='C' else ((2 if category=='B' else 1) if intimate else 0)
@@ -7142,7 +7306,7 @@ def _admit_tags(engine, tags, target, quote, facts, category, intimate, grade_ou
                 continue
         elif tag == engine._event_tag('AFFECTION_12'):
             if (not any(_active_initiative(row, target) for row in matched)
-                    and (any(r['heroine']==target and r['kind']=='stop' for r in facts)
+                    and (bool(_stop_before(facts, target, quote_msg_idx, boundary_only=False))
                          or _COY_HARD_REJECT_RE.search(quote)
                          or (not touch and not any(r['kind']=='sense' for r in matched) and not _COY_SOFT_CUE_RE.search(quote)))):
                 continue
@@ -7244,7 +7408,7 @@ def _admit_tags(engine, tags, target, quote, facts, category, intimate, grade_ou
             if not (has_self_act and _SHAME20_CAUGHT_RE.search(caught_hay)):
                 continue
         elif tag == engine._event_tag('SHAME_19'):
-            if _boundary_stop_rows(facts, target) or _SHAME19_HARD_NEG_RE.search(quote):
+            if _boundary_stopped_now or _SHAME19_HARD_NEG_RE.search(quote):
                 continue
             if not (touch or any(r['kind'] == 'sense' for r in matched) or _SHAME19_FLIRT_OR_BLUSH_RE.search(quote)):
                 continue
@@ -7844,7 +8008,7 @@ def resolution(root,files,body,*,check_memory_consistency=False):
         admitted = _admit_tags(
             engine, tags, target, event['evidence'], facts, tier, intimate_mode,
             grade_out=ev_grades, moved=scene_moved_res, interrupted=bool(interruption),
-            scene_text=visible_texts, xcy_abroad=xcy_abroad_res,
+            scene_text=visible_texts, xcy_abroad=xcy_abroad_res, messages=body['messages'],
         )
         if group=='shame_events':
             admitted = _weaken_b_grade_c(engine, admitted, ev_grades, target, soft_adjustments)
@@ -10782,7 +10946,12 @@ def apply_staged(store,engine,stage,body,files,parsed):
             state_notes.append({'kind': 'keepsake_action', 'level': 'positive', 'text': f"已于亲密互动中复用私密珍藏「{ks_name_op}」"})
     for use in parsed['uses']:
         if use['result']!='applied':
-            reason='已拒绝' if use['result']=='refused' else '未确认对象和实际使用'
+            if use['result']=='refused':
+                reason='已拒绝'
+            elif use.get('scope') in ('zone', 'host', 'host_law'):
+                reason='未在正文中确认启用'
+            else:
+                reason='未确认对象和实际使用'
             state_notes.append(dict(kind='use_item',level='info',text=f"{use['item_name']} · {reason}，未消耗"))
     for gift in gifts:
         label={

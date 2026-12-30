@@ -3509,15 +3509,20 @@ _BODY_ACT_PATTERNS = {
     ),
     'hand': re.compile(
         r'手交|套弄|撸动|纤手[^\n。！？]{0,8}(?:握|抚|揉|侍奉)|握住[^\n。！？]{0,8}(?:上下|缓缓|揉搓|鸡巴|肉棒)|'
-        r'(?:撸|套弄|揉搓|把玩)[^\n。！？]{0,8}(?:鸡巴|肉棒|龟头)|十指相扣[^\n。！？]{0,10}(?:磨|压|吻)'
+        r'(?:撸|套弄|揉搓|把玩)[^\n。！？]{0,8}(?:鸡巴|肉棒|龟头)|十指相扣[^\n。！？]{0,10}(?:磨|压|吻)|'
+        r'(?:摩挲|揉按|推揉|轻揉|揉捏|轻捏|轻吻|吮|舔|扣紧|穿入|划过|滑过|滑抚)[^\n。！？]{0,8}(?:手腕|腕骨|腕间|手背|指缝|指间|指节|指腹|掌心|手心|纤手|玉手|十指)'
     ),
     'chest': re.compile(
         r'乳交|胸推|夹住[^\n。！？]{0,8}(?:磨|蹭|耸|鸡巴|肉棒)|'
-        r'(?:揉捏|揉|捏|摸|抓|掐|搓|托|捧|吮吸|含住|舔|吮|轻咬|咬)[^\n。！？]{0,8}(?:胸|胸部|胸脯|乳|乳沟|乳房|双乳|奶子|大奶|奶头|奶肉|乳肉|乳头|乳晕|乳尖|奶尖|峰|尖)|'
-        r'(?:奶子|大奶|奶肉|乳肉|乳房|双乳|胸部|胸脯|乳头|奶头|乳尖|奶尖)[^\n。！？]{0,8}(?:被揉|被捏|被摸|被抓|被掐|被吮|被舔|变形|挤出|贴|压|晃)|'
+        r'(?:揉捏|揉按|推揉|轻揉|揉|捏|摸|抓|掐|搓|托|捧|覆上|滑过|滑抚|摩挲|吮吸|含住|舔|吮|轻咬|咬)[^\n。！？]{0,8}(?:胸口|胸前|胸|胸部|胸脯|酥胸|乳|乳沟|乳房|双乳|奶子|大奶|奶头|奶肉|乳肉|乳头|乳晕|乳尖|奶尖|峰|尖)|'
+        r'(?:奶子|大奶|奶肉|乳肉|乳房|双乳|胸部|胸脯|酥胸|胸口|乳头|奶头|乳尖|奶尖)[^\n。！？]{0,8}(?:被揉|被捏|被摸|被抓|被掐|被吮|被舔|变形|挤出|贴|压|晃)|'
         r'锁骨[^\n。！？]{0,8}(?:舔|吮|吻痕)'
     ),
-    'foot': re.compile(r'足交|黑丝[^\n。！？]{0,8}(?:踩|蹭|勾|抚|脱)|(?:玉足|足弓|足心|足底|脚心|脚底|脚背|足背|脚踝|足踝|脚腕|脚尖|足尖|脚趾|脚跟|小腿|腿肚)[^\n。！？]{0,10}(?:吻|舔|吮|揉|握|踩|蹭)'),
+    'foot': re.compile(
+        r'足交|黑丝[^\n。！？]{0,8}(?:踩|蹭|勾|抚|脱)|'
+        r'(?:玉足|赤足|右足|左足|双足|纤足|秀足|美足|柔足|右脚|左脚|双脚|赤脚|光脚|足弓|足心|足底|脚心|脚底|脚背|足背|脚面|足面|脚踝|足踝|脚腕|脚尖|足尖|脚趾|趾腹|趾缝|脚跟|足跟|脚后跟|后跟|小腿|腿肚)[^\n。！？]{0,12}(?:吻|舔|吮|揉|推揉|揉按|轻揉|慢揉|旋揉|一旋|捏|轻捏|压|轻压|按压|握|托|捧|踩|蹭|滑过|滑抚|摩挲|磨蹭|刮)|'
+        r'(?:吻|舔|吮|揉|揉按|推揉|轻揉|慢揉|旋揉|一旋|捏|轻捏|轻压|按压|托住|托进|托起|覆上|滑过|滑抚|摩挲|磨蹭|蹭过|轻蹭|刮摩|刮蹭)[^\n。！？]{0,10}(?:玉足|赤足|右足|左足|双足|纤足|秀足|美足|柔足|右脚|左脚|双脚|赤脚|光脚|足弓|足心|足底|脚心|脚底|脚背|足背|脚面|足面|脚踝|足踝|脚腕|脚尖|足尖|脚趾|趾腹|趾缝|脚跟|足跟|脚后跟|后跟)'
+    ),
     'core': re.compile(
         r'内射|外射|素股|抽插|顶弄|指尖探入|深处撞击|整根(?:没入|进出|顶|插|操)|'
         r'(?:插入|插进|顶进|捅进|操进|肏进|干进|抠进)[^\n。！？]{0,8}(?:体内|深处|花穴|花径|花心|花瓣|湿热|小穴|穴口|骚逼|嫩逼|逼|蜜穴|肉穴|淫穴|骚穴|穴里|穴内|穴壁|阴唇|花唇|阴户|阴道|逼缝|逼口|逼里|逼肉)|'
@@ -3539,7 +3544,9 @@ _MALE_DIRECT_STIM_CORE_RE = re.compile(
     r'(?:插入|插进|顶进|捅进|操进|肏进|干进)[^\n。！？]{0,8}(?:体内|深处|花穴|花径|花心|花瓣|湿热|小穴|穴口|骚逼|嫩逼|逼)|'
     r'进入(?![^\n。！？]{0,8}(?:花园|花房|花店|花坛|走廊|通道|大厅|客厅|房间|画室|卧室|书房|公司|院子|电梯|会议室|办公室|商场|楼))[^\n。！？]{0,8}(?:体内|花穴|花径|花心|湿热|小穴|穴口|骚逼|嫩逼|逼|(?:她|身体|腿间|私处)[^\n。！？]{0,4}深处)|'
     r'(?:鸡巴|肉棒|龟头|阳具|肉柱)[^\n。！？]{0,10}(?:顶进|插进|操进|捅进|没入|抵住|进出|抽插|埋进|撞|操|肏)|'
-    r'(?:顶到|顶住|顶入|顶进|顶|插了进|插在|插到|探入|探进|探上|探到|探向|抵进|刺入|挺入|挺进|没入|塞入|塞进|埋进|捣进|戳进|狠操|猛操|狠插|猛插|狂插|操弄|抽送|捅到|撞击|冲撞|顶撞)[^\n。！？]{0,8}(?:小穴|穴口|穴内|穴里|穴壁|穴肉|花心|花穴|蜜穴|肉穴|淫穴|骚穴|骚逼|嫩逼|逼|阴唇|花唇|阴户|阴道|体内|深处)'
+    r'(?:顶到|顶住|顶入|顶进|顶|插了进|插在|插到|探入|探进|探上|探到|探向|抵进|刺入|挺入|挺进|没入|塞入|塞进|埋进|捣进|戳进|狠操|猛操|狠插|猛插|狂插|操弄|抽送|捅到|撞击|冲撞|顶撞)'
+    r'(?![^\n。！？]{0,8}(?:裤袋|衣袋|口袋|袖袋|皮包|手包|背包|公文包|抽屉|箱子|柜子|衣柜|走廊|花园|巷子|房门|门缝|夜色|阴影|雾气|人群|记忆|脑海|心底|内心|眼底|眸底))'
+    r'[^\n。！？]{0,8}(?:小穴|穴口|穴内|穴里|穴壁|穴肉|花心|花穴|蜜穴|肉穴|淫穴|骚穴|骚逼|嫩逼|逼|阴唇|花唇|阴户|阴道|体内|深处)'
 )
 _NON_PENILE_CORE_TOOL_RE = re.compile(r'手指|指尖|指腹|食指|中指|无名指|舌尖|舌头|唇舌|按摩棒|震动棒|跳蛋|假阳具|情趣棒|道具|玩具')
 _EXPLICIT_PENILE_RE = re.compile(r'鸡巴|肉棒|龟头|阳具|肉柱|分身|整根|内射|外射|射进|射在|射满|灌进|灌入|灌满|倾泻进|精液|白浊|素股')
@@ -3587,19 +3594,19 @@ _NOT_FACT = re.compile(
     r'照片|画中|画上|画像|录像|视频|电影|小说|选项|台词|剧本|草稿|念出|[？?]')
 _STOP = re.compile(r'(?<!不)(?:停一下|停下来|停下|停手|住手|到此为止|不要了|叫停|喊停|说停|别继续|别再?[碰摸吻按]|放开我|抽回|撤回|推开|甩开|松开手|收回手|躲开|避开|^停[吧啊呀了！!。]*$)')
 _CONTACT = re.compile(
-    r'把手放在|手指落在|掌心贴在|吻在|轻压|轻柔地按|轻轻按|十指相扣|交扣|扣住|扣紧|捏住|按住|轻按|按压|揉按|揉捏|揉搓|轻揉|揉了揉|握住|牵住|牵起|攥住|'
-    r'轻触|碰到|碰了碰|触及|触碰|碰触|抚过|抚上|抚摸|轻抚|摩挲|磨蹭|轻蹭|蹭过|擦过|擦拭|掠过|划过|'
-    r'轻咬|吻上|吻住|亲吻|亲了亲|吻了吻|舔舐|吮吸|含住|贴上|贴到|贴住|贴紧|理了理|勾了勾|'
-    r'碾压|碾磨|碾过|研磨|刮磨|刮蹭|刮擦|搅弄|搅动|翻搅|揉磨|打转|画圈|抽送|抽插|抽动|顶到|顶住|顶进|顶入|顶撞|探入|探进|插入|插进|送进|刺入|挺入|挺送|没入|塞入|抵住|抵着|压住|贴着|勾舔|卷吮|舔吻|舔弄|含吮|吮吻|吸吮|吞吐|套弄|撸动|摩擦|蹭磨|揉弄|抓揉|撞击|冲撞|冲刺|耸动|挺腰|夹住|夹紧|绞紧|裹紧|狠操|操弄|操干|猛插|抽干|掐住|捧住|托住|抵在|顶在|探上|探到|探向|戳进|戳到|捣进|捣弄|伸进|伸入|挺进|塞进|埋进|'
+    r'把手放在|手指落在|掌心贴在|吻在|轻压|轻柔地按|轻轻按|十指相扣|交扣|扣住|扣紧|捏住|轻捏|捏了捏|按住|轻按|按压|揉按|推揉|揉捏|揉搓|轻揉|慢揉|旋揉|一旋|揉了揉|握住|牵住|牵起|攥住|'
+    r'轻触|碰到|碰了碰|触及|触碰|碰触|抚过|抚上|抚摸|轻抚|滑过|滑抚|摩挲|磨蹭|轻蹭|蹭过|擦过|擦拭|掠过|划过|刮过|捻揉|打着圈|'
+    r'轻咬|吻上|吻住|亲吻|亲了亲|吻了吻|舔舐|吮吸|含住|贴上|贴到|贴住|贴紧|紧贴|覆上|理了理|勾了勾|'
+    r'碾压|碾磨|碾过|研磨|刮磨|刮蹭|刮擦|搅弄|搅动|翻搅|揉磨|打转|画圈|抽送|抽插|抽动|顶到|顶住|顶进|顶入|顶撞|探入|探进|插入|插进|送进|刺入|挺入|挺送|没入|塞入|抵住|抵着|压住|贴着|勾舔|卷吮|舔吻|舔弄|含吮|吮吻|吸吮|吞吐|套弄|撸动|摩擦|蹭磨|揉弄|抓揉|撞击|冲撞|冲刺|耸动|挺腰|夹住|夹紧|绞紧|裹紧|狠操|操弄|操干|猛插|抽干|掐住|捧住|托住|托进|托起|抵在|顶在|探上|探到|探向|戳进|戳到|捣进|捣弄|伸进|伸入|挺进|塞进|埋进|'
     r'抱住|拥抱|搂住|贴耳低语|低唤|亲|吻|咬|舔|吮|蹭|摸|碰|触到|按|揉|抚|捏|握紧')
 _PART = re.compile(
-    r'大腿内侧|大腿根|大腿|腿根|腿心|腿间|小腿|腿肚|脚腕|脚跟|脚底|足底|脚踝|足踝|踝骨|踝关节|足弓|足尖|脚尖|脚背|足背|脚趾|足心|脚心|玉足|鞋尖|'
+    r'大腿内侧|大腿根|大腿|腿根|腿心|腿间|小腿|腿肚|脚腕|脚后跟|脚跟|足跟|后跟|脚底|足底|脚踝|足踝|踝骨|踝关节|足弓|足尖|脚尖|脚背|足背|脚面|足面|脚趾|趾腹|趾缝|足心|脚心|玉足|赤足|右足|左足|双足|纤足|秀足|美足|柔足|右脚|左脚|双脚|赤脚|光脚|脚丫|小脚|鞋尖|'
     r'耳后|耳垂|耳廓|耳根|耳尖|耳畔|后颈|颈后|颈侧|脖颈|颈窝|围裙系带|喉头|喉咙|锁骨窝|锁骨|肩带|领口|胸口|胸部|胸脯|酥胸|乳沟|乳肉|奶肉|乳尖|奶尖|奶头|奶子|大奶|乳房|双乳|乳头|乳晕|'
     r'唇瓣|嘴角|唇角|嘴唇|双唇|唇边|下巴|唇|手腕|腕骨|腕间|腕部|指腹|指尖|指节|指根|指缝|指间|手心|掌心|手背|手指|十指相扣|'
     r'花心|花穴|蜜穴|肉穴|淫穴|骚穴|骚逼|嫩逼|逼缝|逼口|逼里|逼肉|阴唇|花唇|阴户|阴道|穴里|穴内|穴心|穴壁|穴肉|穴口|阴蒂|小穴|'
     r'腰侧|腰间|腰肢|纤腰|腰窝|脸颊|肩头|肩膀|背部|后背|小腹|肚脐|鬓角|臀肉|臀瓣|臀缝|臀尖|翘臀|臀|屁股')
 _CUE_PARTS = {
-    'shen_foot_echo': r'脚踝|足踝|踝骨|踝关节|足弓|足尖|脚尖|脚背|足背|脚趾|足心|脚心|玉足|鞋尖',
+    'shen_foot_echo': r'脚踝|足踝|踝骨|踝关节|足弓|足尖|脚尖|脚背|足背|脚面|足面|脚趾|趾腹|趾缝|足心|脚心|足底|脚底|脚后跟|脚跟|足跟|后跟|玉足|赤足|右足|左足|双足|纤足|秀足|美足|柔足|右脚|左脚|双脚|赤脚|光脚|脚丫|小脚|鞋尖',
     'shen_ear_whisper': r'耳后|后颈|耳垂|颈后|贴耳低语',
     'xu_wrist_interlace': r'手腕|腕骨|腕间|腕部|指缝|指间|十指相扣',
     'xu_nape_press': r'后颈|颈后|耳垂|脖颈|颈窝|围裙系带',
@@ -3627,11 +3634,12 @@ _PROVEN_SENSE = (
     r'|看得.{0,6}(?:脸热|心跳|失神|发紧|口干|发干|喉结)|看红了脸|撞见|走光|看见.{0,8}(?:裸露|春光)|半敞'
     r'|(?:上胸|乳沟|胸乳|双乳|乳肉|奶子|雪白沟壑|白腻|腻白|雪白春光|春光|脚踝|足弓|肩窝|嫩肉|丰腴弧线).{0,24}(?:晃进|落进|露进|映进|闯进|直白露|直白落|毫无遮拦|敞露|展露|无所遁形|托出|撑开|撑得紧绷|绷紧)'
     r'|(?:领口|肩带|衣襟|开衫|针织|真丝|蕾丝|衣料).{0,18}(?:滑开|滑落|溜滑|歪|塌开|斜斜敞着|敞开|绷紧|撑得紧绷|撑开|发鼓).{0,26}(?:锁骨|肩窝|上胸|胸前|胸口|胸乳|双乳|乳沟|乳肉|雪白|奶白|白腻|腻白|春光|弧度|弧线|轮廓|起伏)'
-    r'|(?:真丝|针织|开衫|蕾丝|衣料|领口|肩带).{0,16}(?:胸前|胸口|双乳|胸乳|丰腴|饱满).{0,12}(?:绷紧|紧绷|撑得|托出|勾勒)',
+    r'|(?:真丝|针织|开衫|蕾丝|衣料|领口|肩带).{0,16}(?:胸前|胸口|双乳|胸乳|丰腴|饱满).{0,12}(?:绷紧|紧绷|撑得|托出|勾勒)'
+    r'|(?:裤管|裤脚|裙摆|裙沿|衣摆).{0,12}(?:滑落|滑开|撩起|卷起|掀起|露出.{0,4}).{0,14}(?:小腿|脚踝|足踝|足弓|大腿|膝|白腻|瓷白|雪白)',
     r'闻到|嗅到'
     r'|(?:体香|幽香|暗香|香氛|馨香|香气|浴香|冷香|发香|甜香|奶香).{0,18}(?:鼻|扑面|扑在|扑来|萦绕|袭来|钻进|漫开|漾开|拂过|交织|弥漫|散开|压来|掠过)'
     r'|(?:迎面|扑面|拂过鼻端|掠过鼻端|钻进鼻尖|漫去|压过来).{0,12}(?:体香|幽香|暗香|香氛|馨香|浴香|冷香|发香|甜香|奶香)'
-    r'|(?:男人气息|男性气息|阳刚气息|温热气息|湿暖气息|清冽温热).{0,18}(?:压过来|漫去|扑在|扑面|交织|袭来|萦绕|拂过|扫过)'
+    r'|(?:男人气息|男性气息|阳刚气息|温热气息|湿暖气息|清冽温热|清冽少年气|少年气|清冽气息|青涩气息|炙热气息|滚烫气息|荷尔蒙).{0,18}(?:压过来|漫去|扑在|扑面|交织|袭来|萦绕|拂过|扫过|裹挟|涌来|漫开|飘来|钻进)'
     r'|贴(?:近|在).{0,4}(?:颈|锁骨|发间).{0,8}(?:嗅|闻|气息)|气息.{0,5}鼻',
     r'(?:听见|听到).{0,14}(?:低语|轻语|呢喃|喘息|轻喘|低喘|娇喘|呻吟|水声|心跳|耳畔|耳边|耳膜|嗓音|声线|压低|暗哑|沙哑|吐息|呼气)'
     r'|(?:落进|钻进|传进|撞进)耳[畔边侧膜]'
@@ -3640,6 +3648,7 @@ _PROVEN_SENSE = (
 _SENSE_REACTION_RE = re.compile(
     r'裸露|春光|走光|心跳(?:加快|加速|漏拍|骤快|紊乱|乱了|沉跳)?|脸热|耳热|脸红|'
     r'(?:耳根|耳尖|耳垂|脸颊|双颊|脸上|眼尾|颈窝|锁骨).{0,8}(?:一红|红了|泛红|发红|薄红|微红|淡粉|薄粉|泛粉|发粉|潮红|绯红|红透|红得|染红|滚烫|发烫)|'
+    r'(?:热血|热意|红晕|绯红|潮红|薄红|滚烫).{0,8}(?:冲上|涌上|爬上|漫上|烧上|泛上).{0,8}(?:双颊|脸颊|耳根|耳尖|耳垂|眼尾|颈侧|锁骨)|'
     r'泛红|潮红|绯红|羞红|失神|发烫|酥麻|一颤|微颤|轻颤|'
     r'(?:呼吸|气息).{0,4}(?:一滞|一乱|微乱|乱了|微促|急促|卡住|卡在|发紧|发重|发软)|'
     r'胸口.{0,6}(?:急促|剧烈)起伏|'
@@ -3649,6 +3658,7 @@ _SENSE_REACTION_RE = re.compile(
 _HEROINE_REACT_STRICT_RE = re.compile(
     r'脸热|耳热|脸红|'
     r'(?:耳根|耳尖|耳垂|脸颊|双颊|脸上|眼尾|颈窝|锁骨).{0,8}(?:一红|红了|泛红|发红|薄红|微红|淡粉|薄粉|泛粉|发粉|潮红|绯红|红透|红得|染红|滚烫|发烫)|'
+    r'(?:热血|热意|红晕|绯红|潮红|薄红|滚烫).{0,8}(?:冲上|涌上|爬上|漫上|烧上|泛上).{0,8}(?:双颊|脸颊|耳根|耳尖|耳垂|眼尾|颈侧|锁骨)|'
     r'泛红|潮红|绯红|羞红|失神|酥麻|一颤|微颤|轻颤|'
     r'(?:呼吸|气息).{0,4}(?:一滞|一乱|微乱|乱了|微促|急促|卡住|卡在|发软)|'
     r'胸口.{0,6}(?:急促|剧烈)起伏|'
@@ -3708,14 +3718,17 @@ def _contact_details(text, speaker, cast):
     start = min(m.start() for m in (verb, service, core, ext_rel) if m)
     before = [(i, h) for i, h in refs if i < start]
     subject = before[0][1] if before else speaker
-    if speaker == _HOST and before and re.search(r'(?:给|替|帮|对|朝|向|与|同|和|把|将)$',text[:before[0][0]]):
+    if speaker == _HOST and before and re.search(r'(?:给|替|帮|对|朝|向|与|同|和|把|将|顺着|沿着|贴着|隔着|托着|捧着|握着|捏着|按着|抵着|对着|朝着|向着|在)$', text[:before[0][0]]):
         subject = speaker
     passive = re.search(r'被(徐志北|志北|我|你|沈知韫|苏婉青|徐念薇)', text[:start])
     if passive:
         subject = _ACTOR_NAMES[passive[1]]
     if re.search(r'亲手|亲自|亲眼|亲口|亲耳|亲身|按照|按时|握手|吻痕|触感|触觉|接触面|触发|摸索',text[start:]) and verb and verb[0] in ('亲','按','吻','触','摸'):
         return
-    pre_ctx = _PEAK_HARMLESS_MOD_RE.sub('', re.sub(r'不轻不重', '', text[:start]))
+    pre_ctx = _PEAK_HARMLESS_MOD_RE.sub(
+        '',
+        re.sub(r'不轻不重|不疾不徐|不紧不慢|不急不缓|不徐不疾|不偏不倚|不松不紧|不温不火|不动声色|不着痕迹|毫不停歇|不容拒绝|不容抗拒', '', text[:start]),
+    )
     if re.search(r'(?:不|没|未|别|禁止|拒绝|避免|放弃|试着|想象|想要|想|要|将要|即将|等会儿|待会儿|明天|曾|上一回|本想|原本|能否|是否|要不要|打算|回想|想起|打消).{0,6}$', pre_ctx):
         return
     if re.search(r'没有|并未|未曾|没能|不曾|还没|如果|假如|曾经|说过|提起|讲述|转述|想到|梦见|谈到|想要|打算|差点|险些|看上去像|计划|说要|声称|记起',text):
@@ -3791,18 +3804,22 @@ def _contact_details(text, speaker, cast):
         tail = text[part.end():]
         if re.match(r'(?:上|边|旁|处|附近|旁边|边上|外侧)?的?(?:高跟|黑丝|[红白黑皮布长短凉]鞋|鞋|袜|手表|表带|饰品|项链|手链|衣|纽扣|画|照片|伤口|绷带|纱布|药膏|水杯|纸|笔|杯|标签|支架|布料|丝带)', tail):
             continue
-        if part.start() < start and not re.search(r'被|让|给|主动|贴|蹭|压|抵|扣|相扣|按|吻|握|抚|揉', text[part.start():]):
+        if (part.start() < start
+                and not re.search(r'被|让|给|主动|贴|蹭|压|抵|扣|相扣|按|吻|握|抚|揉|托|捧|捏|滑|旋|掐|覆|牵|攥', text[part.start():])
+                and not re.search(r'[把将][^，,。；;！!]{0,12}$', text[:part.start()])):
             continue
         # 防主角手掌/手指作为施力工具被错归为女主 hand 开发
         if subject == _HOST and part[0] in _host_tool_hand_words:
             _pre10 = text[max(0, part.start() - 10):part.start()]
             _pre6 = text[max(0, part.start() - 6):part.start()]
-            _post8 = text[part.end():min(len(text), part.end() + 8)]
+            _post12 = text[part.end():min(len(text), part.end() + 12)]
             _heroine_poss = bool(re.search(r'(?:她|自己|沈知韫|苏婉青|徐念薇|知韫|婉青|念薇)的?(?:修长|纤细|冷白|柔软|微凉|白皙|细腻|细滑|戴着婚戒的)?$', _pre10))
+            _heroine_after_hand = bool(re.search(r'(?:她|沈知韫|苏婉青|徐念薇|知韫|婉青|念薇)', text[part.end():]))
             if not _heroine_poss and (
                 _has_non_hand_part
+                or _heroine_after_hand
                 or re.search(r'(?:用|以|伸出|抬起|将|把|借)?(?:自己|我|你|徐志北|志北)的?$', _pre6)
-                or re.match(r'(?:用力|缓缓|轻轻|慢慢|稳稳|顺手|隔着|直接|顺势|反复|重重|狠狠|细细)?(?:按|贴|揉|捏|摸|抚|搓|掐|擦|划|滑|探|游走|摩挲|磨蹭|压|抵|托|捧|扣|抓|搅|刮|碾|戳|伸)', _post8)
+                or re.match(r'(?:用力|缓缓|轻轻|轻柔地?|温柔地?|慢慢|稳稳|顺手|隔着|隔衣|隔布|直接|顺势|反复|重重|狠狠|细细|不轻不重地?|不疾不徐地?|微微|略微|悄然|地){0,3}(?:按|轻按|贴|揉|轻揉|推揉|揉按|捏|轻捏|摸|抚|轻抚|搓|掐|擦|划|滑|探|游走|摩挲|磨蹭|压|轻压|抵|托|捧|扣|抓|搅|刮|碾|戳|伸|覆|蹭|旋|一旋|画圈|打转)', _post12)
                 or re.search(r'杯壁|杯身|茶杯|瓷杯|门框|桌沿|棱角|扶手|靠垫|抱枕|方向盘|手机|水杯|纸袋|门把手', text[part.end():])
             ):
                 continue
@@ -3810,8 +3827,14 @@ def _contact_details(text, speaker, cast):
         owner = owners[-1][1] if owners else ''
         if part[0] == verb[0] and refs:
             owner = refs[-1][1]
-        # 单女主场景：徐志北动作子句里没写“她/名字”的身体部位，默认归属唯一在场女主
-        if not owner and len(cast) == 1 and subject == _HOST:
+        # 单女主场景：徐志北动作子句里没写“她/名字”的身体部位，默认归属唯一在场女主（排除主角自己/工具部位）
+        if (not owner or (
+            owner == _HOST
+            and part[0] not in _host_tool_hand_words
+            and not re.search(r'(?:用|以)(?:自己|我|你|徐志北|志北)?的?$', text[max(0, part.start() - 6):part.start()])
+            and not re.search(r'(?:自己|我|你|徐志北|志北)的$', text[max(0, part.start() - 6):part.start()])
+            and not re.search(r'自己的[^\n，,。；;！!]{0,6}$', text[max(0, part.start() - 10):part.start()])
+        )) and len(cast) == 1 and subject == _HOST:
             owner = cast[0]
         if (owner == _HOST and subject in cast and not _heroine_guard_veto and part[0] in ('唇','双唇','嘴唇','唇瓣','唇角','嘴角')
                 and re.search(r'(?:主动|率先|反过来|踮脚|俯身|仰头|反手)?.{0,6}(?:轻吻|吻住|吻上|吻了?|亲吻|覆上)(?:了)?(?:徐志北|志北|我|你|他)的?(?:双唇|嘴唇|唇瓣|唇角|嘴角|唇)', text)):
@@ -3854,9 +3877,22 @@ def _contact_details(text, speaker, cast):
             zone = 'core'
         elif re.fullmatch(r'大腿内侧|腿根|腿心|腿间|翘臀|臀瓣|臀肉|臀缝', key) and _intimate_erotic_v:
             zone = 'core'
-        intimate = bool(zone=='core' or re.search(r'吻|亲了亲|吮|舔|轻咬|爱抚|摩挲|磨蹭|揉捏|含住|缠绵|挑逗|十指相扣|抽插|抽送|抽动|顶弄|顶撞|撞击|冲撞|碾过|碾压|研磨|碾磨|刺入|挺入|没入|插入|耸动|挺腰|摩擦',text) or
-                        any(p.search(text) for p in _BODY_ACT_PATTERNS.values()))
-        rank = 3 if (re.fullmatch(r'小穴|阴蒂|穴口|穴里|穴内|穴心|穴壁|穴肉|花心|花穴|蜜穴|肉穴|淫穴|骚穴|骚逼|嫩逼|逼缝|逼口|逼里|逼肉|阴唇|花唇|阴户|阴道', key) or re.search(r'吮吸|舔舐|含住',text)) else 2 if intimate and not re.search('轻吻|轻轻吻|轻抚|十指相扣',text) else 1
+        intimate = bool(
+            zone == 'core'
+            or re.search(
+                r'吻|亲了亲|吮|舔|轻咬|爱抚|摩挲|磨蹭|揉捏|揉按|推揉|轻揉|慢揉|旋揉|一旋|按揉|抓揉|揉弄|揉搓|揉了揉|'
+                r'轻捏|捏住|捏了捏|轻压|按压|滑过|滑抚|蹭过|轻蹭|刮摩|刮蹭|画圈|打转|紧贴|托住|托进|托起|覆上|掐住|'
+                r'含住|缠绵|挑逗|十指相扣|抽插|抽送|抽动|顶弄|顶撞|撞击|冲撞|碾过|碾压|研磨|碾磨|刺入|挺入|没入|插入|耸动|挺腰|摩擦',
+                text,
+            )
+            or any(p.search(text) for p in _BODY_ACT_PATTERNS.values())
+        )
+        _has_tier2_verb = bool(re.search(r'吻住|吻上|亲吻|深吻|热吻|拥吻|揉按|推揉|揉捏|按揉|抓揉|揉弄|揉搓|旋揉|摩挲|磨蹭|爱抚|缠绵|挑逗|碾|刮摩|抽插|抽送|顶弄|撞击', text))
+        rank = (
+            3 if (re.fullmatch(r'小穴|阴蒂|穴口|穴里|穴内|穴心|穴壁|穴肉|花心|花穴|蜜穴|肉穴|淫穴|骚穴|骚逼|嫩逼|逼缝|逼口|逼里|逼肉|阴唇|花唇|阴户|阴道', key) or re.search(r'吮吸|舔舐|含住', text))
+            else 2 if (intimate and (_has_tier2_verb or not re.search(r'轻吻|轻轻吻|轻抚|轻压|轻捏|轻揉|轻蹭|蹭过|滑过|滑抚|托住|托进|托起|紧贴|覆上|十指相扣', text)))
+            else 1
+        )
         yield subject, owner, key, zone if intimate else '', '', rank
 
 
@@ -3985,7 +4021,7 @@ def action_facts(messages, active_cast, *, player_input=''):
             everyday = re.search(
                 r'推开(?:了)?[^\n，,。；;！!]{0,12}(?:门|窗|帘|椅子|茶盏|茶杯|杯子|碗|文件|文件夹|箱子|抽屉|纸袋|盒子|书|餐盘)'
                 r'|(?:门|窗|木门|房门|车门|玻璃门|门扉|纱帘|文件|文件夹|茶盏|茶杯|杯子|椅子)[^\n，,。；;！!]{0,16}(?:被[^\n，,。；;！!]{0,8})?推开'
-                r'|避开(?:了)?[^\n，,。；;！!]{0,14}(?:视线|目光|眼神|对视|直视|注视|人群|人流|耳目|监控|秘书|佣人|保姆|宾客|记者|晚高峰|早高峰|高峰|车流|拥堵|争斗|纷争|是非|雨|风|凉意|冷风|水渍|伤口|痛处|话题|问题|锋芒)'
+                r'|避开(?:了)?[^\n，,。；;！!]{0,14}(?:灯光|台灯|光圈|光晕|光线|强光|亮光|暗处|阴影|角落|桌角|茶几|家具|障碍|玻璃|镜头|摄像头|反光|路人|视线|目光|眼神|对视|直视|注视|人群|人流|耳目|监控|秘书|佣人|保姆|宾客|记者|晚高峰|早高峰|高峰|车流|拥堵|争斗|纷争|是非|雨|风|凉意|冷风|水渍|伤口|痛处|话题|问题|锋芒)'
                 r'|撤回(?:了)?[^\n，,。；;！!]{0,8}(?:消息|报价|短信|文件|方案|申请)'
                 r'|(?:收回手|松开手)(?:指)?(?:去|拿|把|关|开|端|翻|靠|落|搭|放|插|揣|垂|顺势)'
                 r'|(?:极有分寸地|克制地|自然地|顺势|礼貌地|规矩地)[^\n，,。；;！!]{0,4}(?:收回手(?:指)?|松开手|避开)'
@@ -4000,7 +4036,15 @@ def action_facts(messages, active_cast, *, player_input=''):
                 r'别停|不要停|说过|差点|险些|想起|假设|回忆|曾经|转述|听说|提到|'
                 r'(?:刚才|方才|此前|先前)[^\n，,。；;！!]{0,10}(?:推开|避开|躲开|抽回|撤回)的',
                 clause,
-            ))
+            )) or (
+                not re.search(r'别碰|住手|停手|放开我|喊停|叫停', clause)
+                and bool(re.search(
+                    r'(?:原本|本想|本来想|本要|刚想|正想|想要|正要|就要)[^\n，,。；;！!]{0,12}(?:抽回|撤回|推开|躲开|避开|收回|甩开|松开|停下)|'
+                    r'(?:抽不回|缩不回|推不开|躲不开|甩不开|挣不开|使不出[^\n，,。；;！!]{0,6}(?:劲|力)|软得[^\n，,。；;！!]{0,12}(?:抽回|使不出|动不了|无力))|'
+                    r'(?:舍不得|没能|未能|终究没|根本没|却没|反倒没)[^\n，,。；;！!]{0,10}(?:抽回|撤回|推开|躲开|避开|收回|甩开|停下)',
+                    clause,
+                ))
+            )
             if _STOP.search(stop_text) and (not everyday or re.search('别碰|住手|停手|放开我|喊停|叫停',clause)) and not stop_neg:
                 targets = [subject] if subject in cast else cast
                 for who in targets:
@@ -4136,7 +4180,7 @@ def action_facts(messages, active_cast, *, player_input=''):
                             if ci > 0 and clause_sent_idx[ci - 1] == cur_sidx:
                                 continue
                         if channel == 2 and _SENSE_POLITE_SCENT_RE.search(same_sent) and not re.search(
-                            r'体香|幽香|暗香|香氛|馨香|浴香|冷香|发香|甜香|奶香|男人气息|男性气息|阳刚气息', same_fact_sent
+                            r'体香|幽香|暗香|香氛|馨香|浴香|冷香|发香|甜香|奶香|男人气息|男性气息|阳刚气息|清冽少年气|少年气|清冽气息|青涩气息|炙热气息|滚烫气息|荷尔蒙', same_fact_sent
                         ):
                             continue
                         ev_span = m_ch_sent.group(0)
@@ -4222,7 +4266,13 @@ def action_facts(messages, active_cast, *, player_input=''):
 def permitted_contact(row, category, intimate):
     if category=='C':
         return True
-    return bool(intimate and category in ('A','B') and row['rank'] <= (2 if category=='B' else 1))
+    if intimate and category in ('A','B') and row['rank'] <= (2 if category=='B' else 1):
+        return True
+    if category == 'B' and not intimate:
+        sig_z = save_store.HEROINE_SIGNATURE_ZONES.get(row.get('heroine'))
+        if row.get('rank', 99) == 2 and sig_z and row.get('zone') == sig_z:
+            return True
+    return False
 
 
 def _prose_facts(text, cast=None):
@@ -5102,8 +5152,8 @@ HEROINE_PHYS_PROFILE = {
         "coercion_resentment_mult": 1.0,
         "red_mark_extra_turns": 0,
         "red_mark_acute_shame": 0,
-        "sig_orgasm_bonus": 0.0,
-        "wet_sig_orgasm_bonus": 0.0,
+        "sig_orgasm_bonus": 0.04,
+        "wet_sig_orgasm_bonus": 0.03,
         "high_wet_core_orgasm_bonus": 0.0,
         "over_edge_control_bonus": 2,
     },
@@ -5119,8 +5169,8 @@ HEROINE_PHYS_PROFILE = {
         "coercion_resentment_mult": 1.20,
         "red_mark_extra_turns": 0,
         "red_mark_acute_shame": 0,
-        "sig_orgasm_bonus": 0.0,
-        "wet_sig_orgasm_bonus": 0.0,
+        "sig_orgasm_bonus": 0.04,
+        "wet_sig_orgasm_bonus": 0.03,
         "high_wet_core_orgasm_bonus": 0.05,
         "over_edge_control_bonus": 0,
     },
@@ -5518,8 +5568,18 @@ def process_desire_stamina_system(
         dep_seepage_gain = 3 if cur_dep >= 90 else (2 if cur_dep >= 60 else 0)
         seepage_gain = max(aff_seepage_gain, dep_seepage_gain)
         seepage_eligible = (seepage_gain > 0) and seepage_context_ok and (cur_sta > 15) and (cur_des < 65) and (not ag_grace)
+        _buff_ambient_ok = bool(
+            char_buff_lv >= 2
+            and cur_sta > 15
+            and (not ag_grace)
+            and (
+                is_coy
+                or _event_tag('SHAME_19') in char_shame_tags
+                or (str(action_category or 'A').upper() in ('B', 'C') and privacy != 'open_public')
+            )
+        )
         can_cool_passive = bool(allow_natural_cooling and (cur_des > 0 or cur_org > 0))
-        if char_name in passive_only_chars and not seepage_eligible and not char_acts and not is_coy and not has_active_c_shame and not can_cool_passive:
+        if char_name in passive_only_chars and not seepage_eligible and not char_acts and not is_coy and not has_active_c_shame and not _buff_ambient_ok and not can_cool_passive:
             continue
 
         new_des = cur_des
@@ -5627,10 +5687,22 @@ def process_desire_stamina_system(
                 _append_calc_note(calc_notes_out, 'ds', char_name, f'{char_name} 穿戴「{_lz_item}」织物增敏协同：欲望额外 +2', 'positive')
                 break
 
-        # L2 and L3 share the same active gain. L3 differs on one short interruption.
-        if has_source and not has_scene_decay and not has_sleep_reset and char_buff_lv >= 2:
-            new_des += 2
-            has_active_arousal = True
+        # L2 and L3 sensual buffs amplify active stimulation AND gently warm ambient desire in flirt/non-public B/C scenes (capped at 55 without touch/sense).
+        _ds_coercive_buf = {_event_tag('SHAME_09'), _event_tag('SHAME_11'), _event_tag('SHAME_12'), _event_tag('SHAME_13'), _event_tag('SHAME_14')}
+        _buf_non_coercive = (_event_tag('DS_10') not in tags) and not (char_shame_tags & _ds_coercive_buf)
+        if not has_scene_decay and not has_sleep_reset and char_buff_lv >= 2 and _buf_non_coercive:
+            if has_source:
+                new_des += 2
+                has_active_arousal = True
+                _append_calc_note(calc_notes_out, 'ds', char_name, f'{char_name} 官能催情气场(L{char_buff_lv})放大刺激：欲望额外 +2', 'positive')
+            elif _buff_ambient_ok and new_des < 55:
+                _amb_add = 4 if char_buff_lv >= 3 else 3
+                _amb_after = min(55, new_des + _amb_add)
+                _amb_eff = _amb_after - new_des
+                if _amb_eff > 0:
+                    new_des = _amb_after
+                    has_active_arousal = True
+                    _append_calc_note(calc_notes_out, 'ds', char_name, f'{char_name} 空间/皮下催情暗流(L{char_buff_lv})酝酿升温：欲望 +{_amb_eff}（无触碰封顶55）', 'positive')
         if (privacy in ('open_public', 'semi_open', 'thin_wall') and not has_scene_decay and not has_sleep_reset
                 and any(isinstance(b, dict) and b.get('modifier') == 'remote_vibe' and int(b.get('turns') or 0) > 0 for b in char_buffs)):
             new_des += 2
@@ -10753,7 +10825,8 @@ def apply_story_events(events, task_issue, memory_round, *, business_leverage=Fa
     session_orgasms_ev = intl_now.get('session_orgasms') if isinstance(intl_now.get('session_orgasms'), dict) else {}
     prev_held_ev = {h for h in (intl_now.get('climax_held_targets') or ()) if h in save_store.HEROINES}
     wetness_ev = _estimate_turn_wetness(
-        state, norm_events['ds_events'], shame, body_acts, heroine_cast, physiology_map=eff_phys_map,
+        state, norm_events['ds_events'], shame, body_acts, heroine_cast,
+        physiology_map=eff_phys_map, sensual_zone_levels=sensual_zone_levels_ev,
     )
     wd_map_ev = intl_now.get('withdrawal_tracker') if isinstance(intl_now.get('withdrawal_tracker'), dict) else {}
     withdrawal_active_chars = {
@@ -11030,12 +11103,13 @@ def apply_story_events(events, task_issue, memory_round, *, business_leverage=Fa
     }
 
 
-def _estimate_turn_wetness(state, ds_events, shame_events, body_acts, active_cast, *, physiology_map=None):
+def _estimate_turn_wetness(state, ds_events, shame_events, body_acts, active_cast, *, physiology_map=None, sensual_zone_levels=None):
     """同拍预估基础湿润增量，消除 apply_story_events 与 advance_intimate_state 之间的 1 拍滞后。"""
     intl = (state or {}).get('intimate') if isinstance((state or {}).get('intimate'), dict) else {}
     base_map = intl.get('wetness') if isinstance(intl.get('wetness'), dict) else {}
     panels_st = (state or {}).get('panels') if isinstance((state or {}).get('panels'), dict) else {}
     bd_st = intl.get('body_dev') if isinstance(intl.get('body_dev'), dict) else {}
+    buffs_st = ((state or {}).get('buffs') or {}).get('actors') if isinstance((state or {}).get('buffs'), dict) else {}
     cast_set = {h for h in (active_cast or ()) if h in save_store.HEROINES}
     sense_tags = {_event_tag('DS_01'), _event_tag('DS_02'), _event_tag('DS_03')}
     c_shame = {_event_tag('SHAME_02'), _event_tag('SHAME_03'), _event_tag('SHAME_04'), _event_tag('SHAME_06'), _event_tag('SHAME_07')}
@@ -11056,7 +11130,13 @@ def _estimate_turn_wetness(state, ds_events, shame_events, body_acts, active_cas
         p_raw = (physiology_map or {}).get(h) if isinstance(physiology_map, dict) else None
         p_phase = '' if is_preg_est else str((p_raw.get('hormone_phase') or p_raw.get('phase')) if isinstance(p_raw, dict) else (p_raw or ''))
         fert_m = 1.30 if (not is_preg_est and any(k in p_phase for k in ('危险', '排卵'))) else 1.0
+        sens_lv = _sensual_buff_level(
+            (buffs_st or {}).get(h) or [],
+            zone_level=int((sensual_zone_levels or {}).get(h) or 0),
+        )
+        sig_z = save_store.HEROINE_SIGNATURE_ZONES.get(h, '')
         gain = 0
+        ambient_cap = 100
         if h_acts or (stags & c_shame):
             if h_des >= 25:
                 gain += max(3, int((h_des - 20) * 0.22))
@@ -11065,12 +11145,25 @@ def _estimate_turn_wetness(state, ds_events, shame_events, body_acts, active_cas
                 gain += 18 + (6 if cdev >= 50 else (3 if cdev >= 20 else 0))
             elif h_acts:
                 gain += 8
+            if sig_z and sig_z in h_acts:
+                gain += 4
+            if sens_lv >= 2:
+                gain += 8
+            elif sens_lv >= 1:
+                gain += 4
         elif ds18_tag in dtags:
             gain += 15
         elif h_des >= 60 and ((dtags & sense_tags) or (sh19_tag in stags)):
             gain += 5
+        elif sens_lv >= 2 and ((dtags & sense_tags) or (sh19_tag in stags)):
+            gain += 6 if sens_lv >= 3 else 4
+            ambient_cap = 35
         if gain > 0:
-            cur_w = min(100, cur_w + int(round(gain * fert_m * prof_m)))
+            if ambient_cap < 100:
+                if cur_w < ambient_cap:
+                    cur_w = min(ambient_cap, cur_w + int(round(gain * fert_m * prof_m)))
+            else:
+                cur_w = min(100, cur_w + int(round(gain * fert_m * prof_m)))
         out[h] = cur_w
     return out
 
@@ -11561,10 +11654,13 @@ _WASH_EXIT_RE = re.compile(r'(?:刚)?(?:洗完|冲完|沐浴完)(?:了)?(?:个)?
 _WASH_POST_MOD_RE = re.compile(r'^的[^\n，。！？]{0,12}(?:香|味|气味|余香|水汽|沐浴露|沐浴乳|光泽|暖|发|湿气|微潮)')
 _WASH_GO_BATH_RE = re.compile(r'(?:走进|进了|在)浴室(?:里)?(?:彻底)?(?:洗澡|冲澡|淋浴)')
 _WASH_MSG_COMPLETED_RE = re.compile(r'出来|走出|擦干|换好|裹着浴巾|披着浴袍|洗完|冲完')
-_WASH_WIPE_VERB_RE = re.compile(r'擦净|擦干|擦拭干净|擦去|洗去|擦了擦|轻擦|拭去|拭净|擦掉')
+_WASH_WIPE_VERB_RE = re.compile(r'擦净|擦干|擦拭干净|擦去|洗去|擦了擦|轻擦(?!过)|拭去|拭净|擦掉')
+_WASH_WIPE_STRONG_RE = re.compile(r'擦净|擦干|擦拭干净|擦去|洗去|拭去|拭净|擦掉')
+_WASH_WIPE_SOFT_RE = re.compile(r'擦了擦|轻擦(?!过)')
+_WASH_WIPE_TOOL_OR_FLUID_RE = re.compile(r'湿巾|热毛巾|毛巾|纸巾|手帕|帕子|浴巾|纱布|水痕|湿痕|汗|液|渍|残痕|白浊|黏腻|粘腻')
 _WASH_WIPE_BODY_TARGET_RE = re.compile(r'水痕|湿痕|汗|液|渍|腿|脚|踝|颈|脖|锁骨|胸|腰|腹|背|肩|臀|耳|颊|脸|唇|腕|身')
 _WASH_WIPE_HOST_TARGET_RE = re.compile(
-    r'(?:擦净|擦干|擦拭干净|擦去|洗去|擦了擦|轻擦|拭去|拭净|擦掉)(?:了)?(?:徐志北|你|我)|'
+    r'(?:擦净|擦干|擦拭干净|擦去|洗去|擦了擦|轻擦(?!过)|拭去|拭净|擦掉)(?:了)?(?:徐志北|你|我)|'
     r'(?:徐志北|你|我)(?:的)?(?:汗|水痕|湿痕|液|渍|额|脸|颈|脖|唇|身|腿|胸|肩|背)'
 )
 
@@ -11590,7 +11686,7 @@ def _classify_clean_clause(clause, full_msg_clean, subject, owner):
         if _WASH_GO_BATH_RE.search(clause) and _WASH_MSG_COMPLETED_RE.search(full_msg_clean or ''):
             return 'wash'
     if (
-        _WASH_WIPE_VERB_RE.search(clause)
+        (_WASH_WIPE_STRONG_RE.search(clause) or (_WASH_WIPE_SOFT_RE.search(clause) and _WASH_WIPE_TOOL_OR_FLUID_RE.search(clause)))
         and _WASH_WIPE_BODY_TARGET_RE.search(clause)
         and not _WASH_OBJECT_NOUN_RE.search(clause)
         and not _WASH_WIPE_HOST_TARGET_RE.search(clause)
@@ -12395,6 +12491,9 @@ def advance_intimate_state(state, events, *, scene_state=None, active_cast=None,
     for hname, zones in resolved_body_acts.items():
         if hname not in save_store.HEROINES or not isinstance(zones, list):
             continue
+        if (str(category or '').upper() == 'B' and not was_scene_active
+                and (set((((events or {}).get('affection_events') or {}).get(hname)) or ()) & {_event_tag('AFFECTION_01'), _event_tag('AFFECTION_02')})):
+            continue
         tier_hit = heroine_c_intensity.get(hname, 'light')
         base_gain = 8 if tier_hit in ('deep', 'heavy') else 4
         sig_zone = save_store.HEROINE_SIGNATURE_ZONES.get(hname)
@@ -12617,7 +12716,18 @@ def advance_intimate_state(state, events, *, scene_state=None, active_cast=None,
     participants_now = {r['heroine'] for r in touches if r.get('eligible',True) and (r.get('zone') or r.get('stim') or r['heroine'] in heroine_c_intensity)} & current_room
     space_requested = any(r['kind']=='rupture' and r.get('topic')=='空间' for r in facts)
     ended = bool(stopped or space_requested or sleep_kind!='none' or location_changed or interruption or ss.get('intimate_active') is False)
-    triggered_intimate = bool(participants_now and not ended and (was_scene_active or triggered_intimate or ds04_hit or ss.get('intimate_active') is True or male_service_hit or male_stim.get('core')))
+    _b_non_intimate_only = (
+        str(category or '').upper() == 'B'
+        and not was_scene_active
+        and ss.get('intimate_active') is not True
+        and not heroine_c_intensity
+        and not male_service_hit
+        and not male_stim.get('core')
+    )
+    triggered_intimate = bool(
+        participants_now and not ended and not _b_non_intimate_only
+        and (was_scene_active or triggered_intimate or ds04_hit or ss.get('intimate_active') is True or male_service_hit or male_stim.get('core'))
+    )
     if resumed and not ended:
         participants_now.update(resumed)
         triggered_intimate = True
@@ -12816,6 +12926,14 @@ def advance_intimate_state(state, events, *, scene_state=None, active_cast=None,
                     w_gain += 18 + (6 if h_core_dev >= 50 else (3 if h_core_dev >= 20 else 0))
                 elif h_acts:
                     w_gain += 8
+                _sig_res_z = save_store.HEROINE_SIGNATURE_ZONES.get(hname, '')
+                if _sig_res_z and _sig_res_z in h_acts:
+                    w_gain += 4
+                    _append_calc_note(
+                        calc_notes_out, 'ds', hname,
+                        f'{hname} 招牌敏感带【{save_store.BODY_ZONE_LABELS.get(_sig_res_z, _sig_res_z)}】受激：生理湿润额外 +4',
+                        'positive',
+                    )
                 if sens_buff_lv >= 2:
                     w_gain += 8
                 elif sens_buff_lv >= 1:
@@ -12823,7 +12941,6 @@ def advance_intimate_state(state, events, *, scene_state=None, active_cast=None,
                 if hname in climax_h_set:
                     w_gain += 22
                 _bd_res_map = bd.get(hname) if isinstance(bd.get(hname), dict) else {}
-                _sig_res_z = save_store.HEROINE_SIGNATURE_ZONES.get(hname, '')
                 _has_multi_res = bool(
                     sum(1 for _rz in save_store.BODY_ZONES if int(_bd_res_map.get(_rz, 0) or 0) >= 50) >= 3
                     or (int(_bd_res_map.get(_sig_res_z, 0) or 0) >= 80 and h_core_dev >= 80)
@@ -12851,10 +12968,32 @@ def advance_intimate_state(state, events, *, scene_state=None, active_cast=None,
             else:
                 h_dtags_w = set(ds_ev.get(hname) or ())
                 h_stags_w = h_stags_all
+                _coy_w_tag = _event_tag('AFFECTION_12')
+                _is_coy_w = _coy_w_tag in set(aff_ev_w.get(hname) or ())
+                _sens_warm_safe = (
+                    in_room
+                    and sens_buff_lv >= 2
+                    and hname not in neat_restored_heroines
+                    and hname not in stopped
+                    and not (h_stags_all & coercive_tags_w)
+                    and _event_tag('DS_10') not in h_dtags_w
+                    and int((h_pan or {}).get('体力', 100) or 0) > 15
+                )
                 if in_room and ds18_tag_w in h_dtags_w and hname not in neat_restored_heroines:
                     cur_w = min(100, cur_w + int(round(15 * fertile_mult * wet_prof_mult)))
                 elif in_room and h_des_now >= 60 and (bool(h_dtags_w & sensory_ds_tags) or sh19_tag_w in h_stags_w) and hname not in neat_restored_heroines:
                     cur_w = min(100, cur_w + int(round(5 * fertile_mult * wet_prof_mult)))
+                elif _sens_warm_safe and (bool(h_dtags_w & sensory_ds_tags) or sh19_tag_w in h_stags_w or _is_coy_w):
+                    if cur_w < 35:
+                        _sw_add = int(round((6 if sens_buff_lv >= 3 else 4) * fertile_mult * wet_prof_mult))
+                        _sw_next = min(35, cur_w + _sw_add)
+                        if _sw_next > cur_w:
+                            _append_calc_note(
+                                calc_notes_out, 'ds', hname,
+                                f'{hname} 催情暗流(L{sens_buff_lv})酝酿初潮微润：湿润 +{_sw_next - cur_w}（无触碰封顶35）',
+                                'positive',
+                            )
+                        cur_w = _sw_next
                 else:
                     loss = 30 if hname in neat_restored_heroines else (10 if in_room and sens_buff_lv >= 2 else 15)
                     cur_w = max(0, cur_w-loss)
