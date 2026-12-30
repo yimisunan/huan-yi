@@ -659,6 +659,10 @@
   let shopCatalog = null, shopBusy = false, shopLoading = false, shopError = '', fusionBusy = false, fusionActiveTarget = 'secondary';
 
   function isIntimateActive(w = snapshot?.world) {
+    if (w === snapshot?.world) {
+      const sp = getShadowPhysiology();
+      if (sp && typeof sp.scene_active === 'boolean') return sp.scene_active;
+    }
     return Boolean(w?.intimate?.scene_active || w?.progression?.intimate_mode);
   }
 
@@ -1224,6 +1228,7 @@
   const HAPTIC_PATTERNS = {
     heartbeat: [22, 95, 18],
     tease: [14, 48, 12],
+    wet: [12, 42, 16],
     edge: [18, 55, 18, 42, 22, 32],
     climax: [55, 38, 110, 55, 36],
     meltdown: [42, 70, 42, 90, 28],
@@ -4449,7 +4454,15 @@
     }).filter(Boolean);
   }
 
-  function getLiveCharStats(name) {
+  function getShadowPhysiology() {
+    const cl = snapshot?.cluster;
+    const sp = (cl && cl.active && cl.shadow_physiology && typeof cl.shadow_physiology === 'object' && cl.shadow_physiology.estimated)
+      ? cl.shadow_physiology
+      : null;
+    return sp;
+  }
+
+  function getLiveCharStats(name, { ignoreShadow = false } = {}) {
     const w = snapshot?.world;
     if (!w || !name || !PEOPLE.includes(name)) return null;
     const panels = parsePanels(w.panels || []);
@@ -4460,6 +4473,11 @@
     const passiveRaw = st['被动']?.raw || 'Lv.0';
     const passiveMatch = /Lv\.(\d+)/i.exec(passiveRaw);
     const phys = w.physiology?.[name] || {};
+    const sp = ignoreShadow ? null : getShadowPhysiology();
+    const hasShadowOrg = Boolean(sp && sp.orgasm && Number.isFinite(Number(sp.orgasm[name])));
+    const hasShadowWet = Boolean(sp && sp.wetness && Number.isFinite(Number(sp.wetness[name])));
+    const liveOrg = hasShadowOrg ? Math.max(0, Math.min(100, Number(sp.orgasm[name]))) : (st['高潮']?.num ?? 0);
+    const liveWet = hasShadowWet ? Math.max(0, Math.min(100, Number(sp.wetness[name]))) : Number(w?.intimate?.wetness?.[name] || 0);
     return {
       name,
       affection: st['好感']?.num ?? 0,
@@ -4467,7 +4485,7 @@
       depravity: st['堕落']?.num ?? 0,
       desire: st['欲望']?.num ?? 0,
       stamina: st['体力']?.num ?? 100,
-      orgasm: st['高潮']?.num ?? 0,
+      orgasm: liveOrg,
       creampie: st['内射']?.num ?? (phys.creampie_count || 0),
       passiveLv: passiveMatch ? Number(passiveMatch[1]) : 0,
       pregnant: st['怀孕']?.bool === true || phys.pregnancy_stage === 'confirmed',
@@ -4475,7 +4493,8 @@
       mindCues,
       buffs,
       hasFluidLock,
-      wetness: Number(w?.intimate?.wetness?.[name] || 0),
+      wetness: liveWet,
+      isShadowLive: Boolean(hasShadowOrg || hasShadowWet),
       control: heroineControlValue(w, name),
       bodyCues: heroineUnlockedBodyCues(w, name)
     };
@@ -5696,7 +5715,11 @@
       privTag.dataset.level = im.privacy || (im.scene_active ? 'intimate' : '');
     }
 
-    const cStats = hero ? getLiveCharStats(hero) : null;
+    const spGal = !stageCtx.moved ? getShadowPhysiology() : null;
+    const galSceneActive = (spGal && typeof spGal.scene_active === 'boolean')
+      ? spGal.scene_active
+      : Boolean(im.scene_active);
+    const cStats = hero ? getLiveCharStats(hero, { ignoreShadow: Boolean(stageCtx.moved) }) : null;
     const barsWrap = $('galgameTelemetryBars');
     const bpmValEl = $('galgameBpmVal');
     const bpmPill = $('galgameBpmPill');
@@ -5704,11 +5727,19 @@
       const shame = Math.max(0, Math.min(100, Number(cStats.shame) || 0));
       const desire = Math.max(0, Math.min(100, Number(cStats.desire) || 0));
       const depravity = Math.max(0, Math.min(100, Number(cStats.depravity) || 0));
-      const useDesire = Boolean(im.scene_active || desire > depravity);
-      const secVal = useDesire ? desire : depravity;
-      const bpm = Math.round(Math.max(68, Math.min(148,
-        72 + desire * 0.34 + depravity * 0.16 + (100 - shame) * 0.12
-        + (im.scene_active ? 14 : 0)
+      const orgasm = Math.max(0, Math.min(100, Number(cStats.orgasm) || 0));
+      const wetness = Math.max(0, Math.min(100, Number(cStats.wetness) || 0));
+      const heldArrGal = (spGal && Array.isArray(spGal.climax_held_targets))
+        ? spGal.climax_held_targets
+        : (Array.isArray(im.climax_held_targets) ? im.climax_held_targets : []);
+      const isEdgedGal = Boolean(heldArrGal.includes(hero) || orgasm >= 99);
+      const showOrgasmSlot = Boolean(galSceneActive && (orgasm >= 40 || isEdgedGal));
+      const useDesire = Boolean(!showOrgasmSlot && (galSceneActive || desire > depravity));
+      const secVal = showOrgasmSlot ? (isEdgedGal ? 99 : orgasm) : (useDesire ? desire : depravity);
+      const bpm = Math.round(Math.max(68, Math.min(156,
+        72 + desire * 0.30 + depravity * 0.14 + (100 - shame) * 0.10
+        + orgasm * 0.22 + (wetness >= 50 ? 6 : 0) + (isEdgedGal ? 12 : 0)
+        + (galSceneActive ? 12 : 0)
         + (cStats.mindCues?.afterglow ? 8 : 0)
       )));
       if (bpmValEl) animateNumberText(bpmValEl, bpm);
@@ -5716,12 +5747,12 @@
       if (barsWrap) barsWrap.hidden = false;
       if ($('galgameShameVal')) $('galgameShameVal').textContent = shame + '%';
       if ($('galgameShameFill')) $('galgameShameFill').style.width = shame + '%';
-      if ($('galgameDesireLbl')) $('galgameDesireLbl').textContent = useDesire ? '欲望' : '沉沦';
-      if ($('galgameDesireVal')) $('galgameDesireVal').textContent = secVal + '%';
+      if ($('galgameDesireLbl')) $('galgameDesireLbl').textContent = showOrgasmSlot ? '高潮' : (useDesire ? '欲望' : '沉沦');
+      if ($('galgameDesireVal')) $('galgameDesireVal').textContent = (showOrgasmSlot && isEdgedGal) ? '99%悬' : (secVal + '%');
       if ($('galgameDesireFill')) $('galgameDesireFill').style.width = secVal + '%';
     } else {
-      if (bpmValEl) animateNumberText(bpmValEl, im.scene_active ? 106 : 76);
-      if (bpmPill) bpmPill.classList.toggle('is-high', Boolean(im.scene_active));
+      if (bpmValEl) animateNumberText(bpmValEl, galSceneActive ? 106 : 76);
+      if (bpmPill) bpmPill.classList.toggle('is-high', galSceneActive);
       if (barsWrap) barsWrap.hidden = true;
     }
 
@@ -6863,7 +6894,10 @@
         }
       }
 
-      const wet = Number(im.wetness?.[who] || 0);
+      const spStage = !stageCtx?.moved ? getShadowPhysiology() : null;
+      const wet = (spStage && spStage.wetness && Number.isFinite(Number(spStage.wetness[who])))
+        ? Number(spStage.wetness[who])
+        : Number(im.wetness?.[who] || 0);
       if (wet >= 50) {
         const wetTitle = wet >= 80 ? '泛滥湿透' : '明显泛水';
         push(`${pfx}${wetTitle}`, `当前生理湿润度 ${wet}%`, 'is-intimate', {
@@ -6879,10 +6913,14 @@
     }
 
     const hp = im.host_phys;
+    const spHostStage = !stageCtx?.moved ? getShadowPhysiology() : null;
     if (hp && typeof hp === 'object') {
-      const hDes = Number(hp.desire) || 0;
-      const hClimax = Number(hp.climax) || 0;
+      const hDes = (spHostStage && Number.isFinite(Number(spHostStage.host_desire))) ? Number(spHostStage.host_desire) : (Number(hp.desire) || 0);
+      const hClimax = (spHostStage && Number.isFinite(Number(spHostStage.host_climax))) ? Number(spHostStage.host_climax) : (Number(hp.climax) || 0);
       const hVigor = Number.isFinite(Number(hp.vigor)) ? hp.vigor : 100;
+      const stageSceneActive = (spHostStage && typeof spHostStage.scene_active === 'boolean')
+        ? spHostStage.scene_active
+        : Boolean(im.scene_active);
       if (hClimax >= 75) {
         push(`临射 ${hClimax}%`, `临界值 ${hClimax}% · 耐力 ${hVigor}，已临近边缘由你掌控节奏`, 'is-peak', {
           id: 'host:climax',
@@ -6892,7 +6930,7 @@
           category: '主角状态',
           tier: 'core'
         });
-      } else if (im.scene_active || hDes >= 40) {
+      } else if (stageSceneActive || hDes >= 40) {
         push(`宿主欲 ${hDes}`, `主角欲火 ${hDes} · 当前耐力 ${hVigor}`, hDes >= 85 ? 'is-peak' : 'is-host', {
           id: 'host:desire',
           shortTitle: '主角欲火',
@@ -6953,15 +6991,19 @@
     if (!host || !s || reducedMotion()) return;
     const labels = [];
     const changes = Array.isArray(s.changes) ? s.changes : [];
+    const climaxListStamp = Array.isArray(s.intimate_meta?.climax_heroines) ? s.intimate_meta.climax_heroines : null;
     for (const ch of changes) {
       if (!ch || !ch.attribute || !Number.isFinite(Number(ch.delta)) || Number(ch.delta) === 0) continue;
       const d = Number(ch.delta);
       const sign = d > 0 ? '+' : '';
       const who = ch.target && ch.target !== '徐志北' ? (ch.target.slice(-2) + '·') : '';
-      const tone = (ch.attribute === '羞耻' || ch.attribute === '欲望' || ch.attribute === '堕落' || ch.attribute === '沉沦')
+      const isPeakReset = ch.attribute === '高潮' && (
+        climaxListStamp ? climaxListStamp.includes(ch.target) : (Number(ch.after) === 0 && Number(ch.before) >= 40)
+      );
+      const tone = (ch.attribute === '羞耻' || ch.attribute === '欲望' || ch.attribute === '堕落' || ch.attribute === '沉沦' || ch.attribute === '湿润' || ch.attribute === '高潮')
         ? 'is-rose'
         : (ch.attribute === '好感' ? 'is-fuchsia' : 'is-cyan');
-      labels.push({ text: `${who}${ch.attribute} ${sign}${d}`, tone });
+      labels.push({ text: isPeakReset ? `${who}绝顶!` : `${who}${ch.attribute} ${sign}${d}`, tone });
       if (labels.length >= 4) break;
     }
     if (!labels.length && Array.isArray(s.state_notes)) {
@@ -7182,12 +7224,21 @@
     core: '温热湿软的深处',
   };
 
-  function buildIntimateConsoleAction({ target, zoneId, zoneLabel, cue, outfitHook, tacticObj, whisper }) {
-    const naturalZone = (zoneId && INTIMATE_ZONE_PROSE[zoneId]) || String(zoneLabel || '').replace(/^[「『]+|[」』]+$/g, '');
+  function buildIntimateConsoleAction({ target, zoneId, zoneLabel, cue, outfitHook, tacticObj, whisper, wetness }) {
+    const wetNum = Number(wetness ?? -1);
+    const naturalZone = (zoneId === 'core' && wetNum >= 0 && wetNum < 25)
+      ? '尚显紧致的腿心敏处'
+      : ((zoneId && INTIMATE_ZONE_PROSE[zoneId]) || String(zoneLabel || '').replace(/^[「『]+|[」』]+$/g, ''));
     const parts = [`将手与注意力落在${target}的${naturalZone}`];
     if (outfitHook?.prose) parts.push(outfitHook.prose);
     if (cue?.name) parts.push(`顺势唤起她铭刻过的「${cue.name}」记忆反应`);
-    parts.push(`以「${tacticObj.label}」的节奏${tacticObj.prose}`);
+    if (tacticObj?.id === 'whisper_press' && wetNum >= 80 && (zoneId === 'core' || zoneId === 'foot')) {
+      parts.push('借着她腿心泛滥湿滑的清晰水声放慢动作，贴耳压低嗓音点破她嘴硬端庄却早已湿透的反差');
+    } else if (tacticObj?.id === 'tease' && wetNum >= 0 && wetNum < 25) {
+      parts.push('不急着硬推深处，先耐着性子细碎挑逗摩挲敏感边缘，一点点引出她身下的温热潮意');
+    } else {
+      parts.push(`以「${tacticObj.label}」的节奏${tacticObj.prose}`);
+    }
     const body = '（' + parts.join('，') + '）';
     const wTxt = String(whisper || '').trim();
     if (!wTxt) return body;
@@ -7291,17 +7342,23 @@
       intimateConsoleState.zone = firstSig || zones[0];
     }
 
-    const heldTargets = Array.isArray(w?.intimate?.climax_held_targets) ? w.intimate.climax_held_targets : [];
+    const spIc = getShadowPhysiology();
+    const isShadowIc = Boolean(spIc && spIc.estimated);
+    const heldTargets = (isShadowIc && Array.isArray(spIc.climax_held_targets))
+      ? spIc.climax_held_targets
+      : (Array.isArray(w?.intimate?.climax_held_targets) ? w.intimate.climax_held_targets : []);
     const isEdged = heldTargets.includes(who) || Number(st.orgasm || 0) >= 95;
     const hostPhys = w?.intimate?.host_phys || {};
     const hostVigor = Number(hostPhys.vigor ?? 100);
-    const hostDesire = Number(hostPhys.desire ?? 0);
-    const hostClimax = Number(hostPhys.climax ?? 0);
+    const hostDesire = (isShadowIc && Number.isFinite(Number(spIc.host_desire))) ? Number(spIc.host_desire) : Number(hostPhys.desire ?? 0);
+    const hostClimax = (isShadowIc && Number.isFinite(Number(spIc.host_climax))) ? Number(spIc.host_climax) : Number(hostPhys.climax ?? 0);
     const hostEdge = Number(hostPhys.edging_streak ?? 0);
-    const hostRef = Number(hostPhys.refractory ?? 0);
-    const sessOrgs = Number(w?.intimate?.session_orgasms?.[who] ?? 0);
+    const hostRef = (isShadowIc && Number.isFinite(Number(spIc.host_refractory))) ? Number(spIc.host_refractory) : Number(hostPhys.refractory ?? 0);
+    const sessOrgs = (isShadowIc && spIc.session_orgasms && Number.isFinite(Number(spIc.session_orgasms[who])))
+      ? Number(spIc.session_orgasms[who])
+      : Number(w?.intimate?.session_orgasms?.[who] ?? 0);
     const isSyncWindow = Boolean(Number(st.orgasm || 0) >= 75 && hostClimax >= 75 && hostRef === 0);
-    const heroineWet = Number(w?.intimate?.wetness?.[who] ?? 0);
+    const heroineWet = Number(st.wetness ?? w?.intimate?.wetness?.[who] ?? 0);
     const heroineAcuteShame = Number(w?.physiology?.[who]?.acute_shame ?? (w?.physiology?.[who]?.acute_shame_active ? 45 : 0));
     const heroineHormone = String(w?.physiology?.[who]?.hormone_phase || '');
     const isFertilePhase = heroineHormone === '排卵高欲期';
@@ -7372,6 +7429,7 @@
       heroineAff,
       st.orgasm,
       st.stamina,
+      isShadowIc,
       isEdged,
       sessOrgs,
       isSyncWindow,
@@ -7382,7 +7440,10 @@
       hostRef,
       reserveCost,
       guardOn,
+      Boolean(guardInfo.active),
+      Number(guardInfo.floor || 0),
       canSubmit,
+      ordinaryBlocked(),
       intimateConsoleState.zone,
       intimateConsoleState.cueId,
       intimateConsoleState.outfitHookId,
@@ -7425,99 +7486,104 @@
       deck.append(tRow);
     }
 
-    // Live Physiological Telemetry Strip (Top 4 pinned + collapsible extras to avoid multi-row clutter)
+    // Live Physiological Telemetry Strip (Top 4 pinned + 3-group sensory fold; accounting words stay on submit button)
     const vitals = node('div', 'ic-vitals-bar');
     const desLabel = st.desire >= 100 ? `${who} · 欲 100 破堤` : (st.desire >= 80 ? `${who} · 欲 ${st.desire} 临界` : `${who} · 欲 ${st.desire}`);
     const hDesLabel = hostDesire >= 85 ? `我欲 ${hostDesire} 控欲` : `我欲 ${hostDesire}`;
     const hClxLabel = hostClimax >= 100 ? '临界 100% 满槽'
       : (hostClimax >= 80 ? (hostEdge >= 3 ? `临界 ${hostClimax}% 控场` : `临界 ${hostClimax}% 临射`)
         : (hostRef > 0 ? `临界 ${hostClimax}% 不应` : `临界 ${hostClimax}%`));
+    const shadowCls = isShadowIc ? ' is-shadow-live' : '';
+    const wetTextIc = heroineWet >= 80 ? `湿润 ${heroineWet}% 泛滥` : (heroineWet < 25 ? `湿润 ${heroineWet}% 干涩` : `湿润 ${heroineWet}%`);
+    const wetPillEl = node('span', 'ic-vital-pill ' + (heroineWet >= 75 ? 'is-desire' : 'is-wet') + shadowCls, wetTextIc);
+    const orgPillEl = node('span', 'ic-vital-pill ' + (isEdged ? 'is-edge' : 'is-orgasm') + shadowCls, isEdged ? '99% · 临界悬停' : `高潮 ${st.orgasm}%`);
+    if (isShadowIc) {
+      wetPillEl.title = '连拍实时生理推演（落印封箱时由结算权威校准）';
+      orgPillEl.title = '连拍实时生理推演（落印封箱时由结算权威校准）';
+    }
     vitals.append(
       node('span', 'ic-vital-pill ' + (st.desire >= 80 ? 'is-edge' : 'is-desire'), desLabel),
-      node('span', 'ic-vital-pill ' + (heroineWet >= 75 ? 'is-desire' : 'is-wet'), `湿润 ${heroineWet}%`),
-      node('span', 'ic-vital-pill ' + (isEdged ? 'is-edge' : 'is-orgasm'), isEdged ? '99% · 临界悬停' : `高潮 ${st.orgasm}%`),
+      wetPillEl,
+      orgPillEl,
       node('span', 'ic-vital-pill' + (hostVigor < 15 ? ' is-warn' : ''), `耐力 ${hostVigor}`)
     );
-    const extraVitals = [];
-    extraVitals.push(node('span', 'ic-vital-pill' + (st.stamina <= 15 ? ' is-warn' : ''), st.stamina <= 15 ? '她已断电' : `她体 ${st.stamina}`));
-    if (['thin_wall', 'under_cover', 'semi_open'].includes(icPrivacy) && icNoiseRisk > 0) {
-      extraVitals.push(node(
-        'span',
-        'ic-vital-pill ' + (icNoiseRisk >= 60 ? 'is-warn' : 'is-noise'),
-        `声息 ${icNoiseRisk}%` + (icNoiseRisk >= 80 ? ' · 险露' : (icNoiseRisk >= 60 ? ' · 偏高' : ''))
-      ));
-    }
+    const bodyHeatPills = [];
+    const envTabooPills = [];
+    const catalystPills = [];
+    const summaryHighlights = [];
+    bodyHeatPills.push(node('span', 'ic-vital-pill' + (st.stamina <= 15 ? ' is-warn' : ''), st.stamina <= 15 ? '她已断电' : `她体 ${st.stamina}`));
     if (sessOrgs >= 2) {
-      extraVitals.push(node('span', 'ic-vital-pill is-chain', `连潮 ×${sessOrgs}`));
+      bodyHeatPills.push(node('span', 'ic-vital-pill is-chain' + shadowCls, `连潮 ×${sessOrgs}`));
+      summaryHighlights.push(`连潮×${sessOrgs}`);
     }
     if (isSyncWindow) {
-      extraVitals.push(node('span', 'ic-vital-pill is-sync', '✦ 同频窗口'));
+      bodyHeatPills.push(node('span', 'ic-vital-pill is-sync' + shadowCls, '✦ 同频窗口'));
+      summaryHighlights.push('同频窗口');
     }
     if (isFertilePhase) {
-      extraVitals.push(node('span', 'ic-vital-pill is-fertile', '排卵期·高危'));
+      bodyHeatPills.push(node('span', 'ic-vital-pill is-fertile', '排卵期·高危'));
     } else if (isLutealPhase) {
-      extraVitals.push(node('span', 'ic-vital-pill is-luteal', '黄体·胸乳胀敏'));
+      bodyHeatPills.push(node('span', 'ic-vital-pill is-luteal', '黄体·胸乳胀敏'));
     } else if (isWarmRestPhase) {
-      extraVitals.push(node(
+      bodyHeatPills.push(node(
         'span',
         'ic-vital-pill ' + (isRedGinsengActive ? 'is-cocoon' : 'is-warm-rest'),
         isRedGinsengActive ? '✦ 红参护体·温养' : '温养·宜非核心'
       ));
     } else if (isFollicularEase) {
-      extraVitals.push(node('span', 'ic-vital-pill is-follicular', '清朗·省耗'));
+      bodyHeatPills.push(node('span', 'ic-vital-pill is-follicular', '清朗·省耗'));
     }
-    if (isCocoonActive) {
-      extraVitals.push(node('span', 'ic-vital-pill is-cocoon', '✦ 薄茧种印'));
-    }
-    if (icAdrTurns > 0) {
-      extraVitals.push(node('span', 'ic-vital-pill is-edge', '✦ 激发转移'));
-    }
-    if (icTipsyTurns > 0) {
-      extraVitals.push(node('span', 'ic-vital-pill ' + (icHeavyDrunk ? 'is-warn' : 'is-luteal'), icHeavyDrunk ? '◈ 酒意过重' : '❀ 微醺松防'));
-    }
-    if (icPmTurns > 0 && icPrivacy !== 'locked_private') {
-      extraVitals.push(node('span', 'ic-vital-pill is-shame-surge', '◈ 公开面具'));
-    }
-    if (icWdTurns > 0) {
-      extraVitals.push(node('span', 'ic-vital-pill is-desire', '♥ 打断重燃'));
-    }
-    if (icMods.has('remote_vibe')) {
-      extraVitals.push(node('span', 'ic-vital-pill is-edge', '✦ 暗震共感'));
-    }
-    if (icMods.has('restraint') && icPrivacy === 'locked_private') {
-      extraVitals.push(node('span', 'ic-vital-pill is-shame-contrast', '◈ 轻缚受制'));
-    }
-    if (icMods.has('aphrodisiac_potent')) {
-      extraVitals.push(node('span', 'ic-vital-pill is-desire', '✦ 身理背叛'));
-    }
-    if (icMods.has('sensory_lock')) {
-      extraVitals.push(node('span', 'ic-vital-pill is-sync', '♛ 感官锁温'));
-    }
-    if (icZoneSilence) {
-      extraVitals.push(node('span', 'ic-vital-pill is-cocoon', '◈ 静默隔音'));
-    }
-    if (icClearRoom) {
-      extraVitals.push(node('span', 'ic-vital-pill is-cocoon', '◈ 黑卡清场'));
+    bodyHeatPills.push(
+      node('span', 'ic-vital-pill' + (hostDesire >= 85 ? ' is-host-edge' : (hostDesire >= 60 ? ' is-desire' : '')) + shadowCls, hDesLabel),
+      node('span', 'ic-vital-pill' + (hostClimax >= 80 ? ' is-edge' : '') + shadowCls, hClxLabel)
+    );
+    if (['thin_wall', 'under_cover', 'semi_open'].includes(icPrivacy) && icNoiseRisk > 0) {
+      envTabooPills.push(node(
+        'span',
+        'ic-vital-pill ' + (icNoiseRisk >= 60 ? 'is-warn' : 'is-noise'),
+        `声息 ${icNoiseRisk}%` + (icNoiseRisk >= 80 ? ' · 险露' : (icNoiseRisk >= 60 ? ' · 偏高' : ''))
+      ));
+      if (icNoiseRisk >= 60) summaryHighlights.push(`声息${icNoiseRisk}%`);
     }
     if (heroineAcuteShame >= 45) {
       const isContrast = heroineDep >= 60 && heroineAff >= 45;
-      extraVitals.push(node(
+      envTabooPills.push(node(
         'span',
         'ic-vital-pill ' + (isContrast ? 'is-shame-contrast' : 'is-shame-surge'),
         isContrast ? `反差羞潮 ${heroineAcuteShame}` : `羞潮涌动 ${heroineAcuteShame}`
       ));
     }
-    extraVitals.push(
-      node('span', 'ic-vital-pill' + (hostDesire >= 85 ? ' is-host-edge' : (hostDesire >= 60 ? ' is-desire' : '')), hDesLabel),
-      node('span', 'ic-vital-pill' + (hostClimax >= 80 ? ' is-edge' : ''), hClxLabel),
-      node('span', 'ic-vital-pill is-cost', guardOn ? '护航 0 体力' : (guardInfo.active ? `预扣 ${reserveCost}（护底 ${guardInfo.floor}）` : `预扣 ${reserveCost} 退差`))
-    );
+    if (icAdrTurns > 0) envTabooPills.push(node('span', 'ic-vital-pill is-edge', '✦ 激发转移'));
+    if (icTipsyTurns > 0) envTabooPills.push(node('span', 'ic-vital-pill ' + (icHeavyDrunk ? 'is-warn' : 'is-luteal'), icHeavyDrunk ? '◈ 酒意过重' : '❀ 微醺松防'));
+    if (icPmTurns > 0 && icPrivacy !== 'locked_private') envTabooPills.push(node('span', 'ic-vital-pill is-shame-surge', '◈ 公开面具'));
+    if (icWdTurns > 0) envTabooPills.push(node('span', 'ic-vital-pill is-desire', '♥ 打断重燃'));
+    if (isCocoonActive) catalystPills.push(node('span', 'ic-vital-pill is-cocoon', '✦ 薄茧种印'));
+    if (icMods.has('remote_vibe')) catalystPills.push(node('span', 'ic-vital-pill is-edge', '✦ 暗震共感'));
+    if (icMods.has('restraint') && icPrivacy === 'locked_private') catalystPills.push(node('span', 'ic-vital-pill is-shame-contrast', '◈ 轻缚受制'));
+    if (icMods.has('aphrodisiac_potent')) catalystPills.push(node('span', 'ic-vital-pill is-desire', '✦ 身理背叛'));
+    if (icMods.has('sensory_lock')) catalystPills.push(node('span', 'ic-vital-pill is-sync', '♛ 感官锁温'));
+    if (icZoneSilence) catalystPills.push(node('span', 'ic-vital-pill is-cocoon', '◈ 静默隔音'));
+    if (icClearRoom) catalystPills.push(node('span', 'ic-vital-pill is-cocoon', '◈ 黑卡清场'));
+    const totalExtraCount = bodyHeatPills.length + envTabooPills.length + catalystPills.length;
     deck.append(vitals);
-    if (extraVitals.length) {
+    if (totalExtraCount > 0) {
       const moreDet = node('details', 'ic-vitals-more');
-      moreDet.append(node('summary', '', `状态细览 (+${extraVitals.length})`));
-      const extraWrap = node('div', 'ic-vitals-extra');
-      extraWrap.append(...extraVitals);
+      const hlTail = summaryHighlights.length ? ` · ${summaryHighlights.slice(0, 2).join(' · ')}` : '';
+      const shadowTag = isShadowIc ? ' · 连拍演进' : '';
+      moreDet.append(node('summary', '', `状态细览${hlTail}${shadowTag} (+${totalExtraCount})`));
+      const extraWrap = node('div', 'ic-vitals-extra is-grouped');
+      const addGroup = (title, items) => {
+        if (!items.length) return;
+        const grp = node('div', 'ic-vitals-group');
+        grp.append(node('span', 'ic-vitals-group-lbl', title));
+        const row = node('div', 'ic-vitals-group-row');
+        row.append(...items);
+        grp.append(row);
+        extraWrap.append(grp);
+      };
+      addGroup('躯体火候', bodyHeatPills);
+      addGroup('禁忌环境', envTabooPills);
+      addGroup('道具催化', catalystPills);
       moreDet.append(extraWrap);
       deck.append(moreDet);
     }
@@ -7602,14 +7668,23 @@
     for (const tac of INTIMATE_CONSOLE_TACTICS) {
       const selected = intimateConsoleState.tactic === tac.id;
       const bonus = tac.id === 'edge_hold' && (isEdged || hasHoldSpec);
-      const tb = node('button', 'ic-tactic-btn' + (selected ? ' is-selected' : '') + (bonus ? ' is-highlight' : ''));
+      const dryGuide = tac.id === 'tease' && heroineWet < 25;
+      const wetGuide = tac.id === 'whisper_press' && heroineWet >= 80;
+      const tb = node(
+        'button',
+        'ic-tactic-btn'
+          + (selected ? ' is-selected' : '')
+          + (bonus ? ' is-highlight' : '')
+          + ((dryGuide || wetGuide) ? ' is-wet-guide' : '')
+      );
       tb.type = 'button';
       tb.dataset.tactic = tac.id;
       tb.setAttribute('aria-pressed', String(selected));
       tb.title = tac.desc;
+      const tagText = bonus ? '临界契合' : (dryGuide ? '先润前戏' : (wetGuide ? '水声破防' : tac.tag));
       tb.append(
         node('span', 'ic-tactic-name', tac.label),
-        node('small', 'ic-tactic-tag', bonus ? '临界契合' : tac.tag)
+        node('small', 'ic-tactic-tag', tagText)
       );
       tb.onclick = () => {
         hapticCue(tac.haptic);
@@ -7621,6 +7696,9 @@
       tGrid.append(tb);
     }
     tSec.append(tGrid, node('p', 'ic-tactic-desc', tacticObj.desc));
+    if (heroineWet < 25 && intimateConsoleState.zone === 'core' && tacticObj.id === 'dominate') {
+      tSec.append(node('p', 'ic-tactic-warn', '她此刻尚显干涩未润，直接强势推进深处阻力偏高，先用「轻挑慢磨」润泽前戏更易破防。'));
+    }
     deck.append(tSec);
 
     // Step 3: Optional Whisper + Action Buttons
@@ -7641,6 +7719,7 @@
       outfitHook: activeHook,
       tacticObj,
       whisper: intimateConsoleState.whisper,
+      wetness: heroineWet,
     });
 
     const editBtn = node('button', 'btn-outline ic-edit-btn', '带入编辑');
@@ -7670,6 +7749,9 @@
 
     const commitBtn = node('button', 'cta-gold ic-commit-btn', guardOn ? '落定本拍 · 护航免费' : `落定本拍 · 预扣 ${reserveCost}`);
     commitBtn.type = 'button';
+    commitBtn.title = guardOn
+      ? `亲密护航生效中（护底 ${guardInfo.floor}，本拍 0 体力）`
+      : (guardInfo.active ? `预扣 ${reserveCost} 体力（护底 ${guardInfo.floor}，结算按实退差）` : `预扣 ${reserveCost} 体力，结算按实际行动多退少补`);
     commitBtn.disabled = !canSubmit;
     commitBtn.onclick = () => {
       if (!canSubmit) {
@@ -13731,7 +13813,7 @@
     if (attr === '体力' || attr === '亲密耐力') return { icon: 'energy', cls: 'is-jade' };
     if (attr === '羞耻') return { icon: 'shield', cls: 'is-shield' };
     if (attr === '欲望' || attr === '宿主欲望' || attr === '堕落') return { icon: 'flame', cls: 'is-heart' };
-    if (attr === '高潮' || attr === '内射' || attr === '射精临界') return { icon: 'droplet', cls: 'is-heart' };
+    if (attr === '高潮' || attr === '湿润' || attr === '内射' || attr === '射精临界') return { icon: 'droplet', cls: 'is-heart' };
     if (attr === '警惕' || attr === '发现等级') return { icon: 'eye', cls: 'is-vigilance' };
     if (typeof attr === 'string' && attr.endsWith('开发')) return { icon: 'flame', cls: 'is-charm' };
     return { icon: 'sparkle', cls: '' };
@@ -13756,7 +13838,7 @@
       if (attr === '羞耻') return 3;
       if (attr === '欲望') return 4;
       if (attr === '堕落') return 5;
-      if (attr === '高潮' || attr === '内射') return 6;
+      if (attr === '高潮' || attr === '湿润' || attr === '内射') return 6;
       if (attr.endsWith('开发')) return 7;
       if (attr === '体力') return 8;
       if (attr === '警惕' || attr === '发现等级') return 9;
@@ -14739,7 +14821,9 @@
           const it = snapshot?.world?.intimate;
           const held = Array.isArray(it?.climax_held_targets) && it.climax_held_targets.includes(ctx.name);
           const sag = Number(it?.synced_afterglow?.[ctx.name] || 0);
-          return `本场 ${it?.session_orgasms?.[ctx.name] || 0} 次 · 累计 ${it?.total_orgasms?.[ctx.name] || 0} 次 · 余温 ${ctx.phys?.afterglow_turns || 0} 拍`
+          const tot = Number(it?.total_orgasms?.[ctx.name] || 0);
+          const imprintTag = tot >= 25 ? ' · 深渊易泄刻印' : (tot >= 12 ? ' · 易潮敏感刻印' : (tot >= 5 ? ' · 初记绝顶刻印' : ''));
+          return `本场 ${it?.session_orgasms?.[ctx.name] || 0} 次 · 累计 ${tot} 次${imprintTag} · 余温 ${ctx.phys?.afterglow_turns || 0} 拍`
             + (held ? ' · 99%悬停中' : '') + (sag > 0 ? ` · 同频余韵 ${sag} 拍` : '');
         }
       },
@@ -22830,6 +22914,8 @@
   }
 
   let lastEffectSegmentId = '';
+  let lastEffectMaxSeq = 0;
+  const seenEffectSegmentIds = new Set();
 
   function triggerStageEffect(kind, label) {
     if (reducedMotion() || prefs.stageMotion === 'off') return;
@@ -22846,10 +22932,24 @@
   }
 
   function checkTurnStageEffects(turn) {
-    if (!turn || !turn.id || turn.id === lastEffectSegmentId) return;
+    if (!turn || !turn.id) return;
+    if (!turn.settlement || typeof turn.settlement !== 'object') return;
+    if (seenEffectSegmentIds.has(turn.id) || turn.id === lastEffectSegmentId) return;
+    const tSeq = Number(turn.sequence || 0);
+    if (tSeq > 0 && lastEffectMaxSeq > 0 && tSeq <= lastEffectMaxSeq) {
+      seenEffectSegmentIds.add(turn.id);
+      return;
+    }
+    seenEffectSegmentIds.add(turn.id);
+    if (seenEffectSegmentIds.size > 120) {
+      const oldest = seenEffectSegmentIds.values().next().value;
+      if (oldest) seenEffectSegmentIds.delete(oldest);
+    }
     lastEffectSegmentId = turn.id;
-    const changes = turn.settlement?.changes || [];
-    const imeta = turn.settlement?.intimate_meta || {};
+    if (tSeq > lastEffectMaxSeq) lastEffectMaxSeq = tSeq;
+
+    const changes = turn.settlement.changes || [];
+    const imeta = turn.settlement.intimate_meta || {};
     const heldTargets = imeta.climax_held_targets;
     const climaxHeroines = Array.isArray(imeta.climax_heroines) ? imeta.climax_heroines : null;
     const ruinedHeroines = Array.isArray(imeta.ruined_climax_heroines) ? imeta.ruined_climax_heroines : [];
@@ -22858,7 +22958,7 @@
     }
     if (!changes.length && !(climaxHeroines && climaxHeroines.length)) return;
 
-    for (const who of PEOPLE) {
+    const perHero = PEOPLE.map(who => {
       const charChanges = changes.filter(c => c.target === who);
       const orgDelta = charChanges.find(c => c.attribute === '高潮');
       const depDelta = charChanges.find(c => c.attribute === '堕落');
@@ -22866,39 +22966,51 @@
       const staDelta = charChanges.find(c => c.attribute === '体力');
       const creampieDelta = charChanges.find(c => c.attribute === '内射');
       const pregDelta = charChanges.find(c => c.attribute === '怀孕');
+      const wetDelta = charChanges.find(c => c.attribute === '湿润');
       const isRealClimax = climaxHeroines
         ? climaxHeroines.includes(who)
         : Boolean(orgDelta && orgDelta.after === 0 && orgDelta.before >= 40);
-      if (!charChanges.length && !isRealClimax) continue;
+      return { who, charChanges, orgDelta, depDelta, shameDelta, staDelta, creampieDelta, pregDelta, wetDelta, isRealClimax };
+    }).filter(r => r.charChanges.length || r.isRealClimax);
 
-      if (pregDelta && pregDelta.after === true) {
-        hapticCue('climax');
-        triggerStageEffect('climax', `🌺 ${who} · 已得知确认结果`);
-        return;
-      }
-      if (creampieDelta && creampieDelta.delta > 0) {
-        hapticCue('climax');
-        triggerStageEffect('climax', `💦 ${who} · 滚烫内射注入 · 体液锁定激活`);
-        return;
-      }
-      if (isRealClimax) {
-        hapticCue('climax');
-        const isRuined = ruinedHeroines.includes(who);
-        triggerStageEffect('climax', isRuined ? `💥 ${who} · 寸止溃堤 · 失控倾泄` : `💥 ${who} · 绝顶清算 · 余韵震颤`);
-        return;
-      }
-      if (depDelta && depDelta.delta > 0) {
-        hapticCue('heartbeat');
-        triggerStageEffect('unlock', `🔓 ${who} · 堕落蚀刻 +${depDelta.delta}（当前 ${depDelta.after}）`);
-        return;
-      }
-      if ((shameDelta && shameDelta.delta <= -5) || (staDelta && staDelta.after <= 15)) {
-        hapticCue('meltdown');
-        triggerStageEffect('meltdown', `${who} · ${staDelta && staDelta.after <= 15 ? '生理性断电' : '羞耻防线失守'}`);
-        return;
-      }
+    let firedStageFx = false;
+    const pregHit = perHero.find(r => r.pregDelta && r.pregDelta.after === true);
+    const cpHit = !pregHit && perHero.find(r => r.creampieDelta && r.creampieDelta.delta > 0);
+    const clxHit = !pregHit && !cpHit && perHero.find(r => r.isRealClimax);
+    const depHit = !pregHit && !cpHit && !clxHit && perHero.find(r => r.depDelta && r.depDelta.delta > 0);
+    const meltHit = !pregHit && !cpHit && !clxHit && !depHit && perHero.find(
+      r => (r.shameDelta && r.shameDelta.delta <= -5) || (r.staDelta && r.staDelta.after <= 15)
+    );
+    const wetHits = !pregHit && !cpHit && !clxHit && !depHit && !meltHit
+      ? perHero.filter(r => r.wetDelta && Number(r.wetDelta.after) >= 80 && Number(r.wetDelta.before) < 80)
+      : [];
+
+    if (pregHit) {
+      hapticCue('climax');
+      triggerStageEffect('climax', `🌺 ${pregHit.who} · 已得知确认结果`);
+      firedStageFx = true;
+    } else if (cpHit) {
+      hapticCue('climax');
+      triggerStageEffect('climax', `💦 ${cpHit.who} · 滚烫内射注入 · 体液锁定激活`);
+      firedStageFx = true;
+    } else if (clxHit) {
+      hapticCue('climax');
+      const isRuined = ruinedHeroines.includes(clxHit.who);
+      triggerStageEffect('climax', isRuined ? `💥 ${clxHit.who} · 寸止溃堤 · 失控倾泄` : `💥 ${clxHit.who} · 绝顶清算 · 余韵震颤`);
+      firedStageFx = true;
+    } else if (depHit) {
+      hapticCue('heartbeat');
+      triggerStageEffect('unlock', `🔓 ${depHit.who} · 堕落蚀刻 +${depHit.depDelta.delta}（当前 ${depHit.depDelta.after}）`);
+      firedStageFx = true;
+    } else if (meltHit) {
+      hapticCue('meltdown');
+      triggerStageEffect('meltdown', `${meltHit.who} · ${meltHit.staDelta && meltHit.staDelta.after <= 15 ? '生理性断电' : '羞耻防线失守'}`);
+      firedStageFx = true;
+    } else if (wetHits.length > 0) {
+      hapticCue('wet');
+      toast(`💧 ${wetHits.map(r => r.who).join('、')} · 泛滥湿透`);
     }
-    if (changes.some(c => c.attribute === '警惕' && c.delta >= 8)) {
+    if (!firedStageFx && changes.some(c => c.attribute === '警惕' && c.delta >= 8)) {
       hapticCue('alert');
     }
   }
@@ -23154,6 +23266,8 @@
       clearStagedState({ keepToast: false });
       curtainTrackedReqId = '';
       lastEffectSegmentId = '';
+      if (typeof lastEffectMaxSeq !== 'undefined') lastEffectMaxSeq = 0;
+      if (typeof seenEffectSegmentIds !== 'undefined') seenEffectSegmentIds.clear();
       shopCatalog = null;
       shopError = '';
       shopEntryContext = null;
@@ -23382,8 +23496,16 @@
           for (const [k, v] of audioCache) if (!urls.has(v)) audioCache.delete(k);
         }
       }
+    } else if (prevSegmentId && fresh.playback?.segment_id && fresh.playback.segment_id === prevSegmentId && fresh.playback?.completed) {
+      const settledTurn = history.find(t => t.id === fresh.playback.segment_id);
+      if (settledTurn && settledTurn.settlement) checkTurnStageEffects(settledTurn);
     } else if (!prevSegmentId && fresh.playback?.segment_id) {
       lastEffectSegmentId = fresh.playback.segment_id;
+      if (typeof seenEffectSegmentIds !== 'undefined') seenEffectSegmentIds.add(fresh.playback.segment_id);
+      const initTurn = history.find(t => t.id === fresh.playback.segment_id);
+      if (initTurn?.sequence && typeof lastEffectMaxSeq !== 'undefined') {
+        lastEffectMaxSeq = Math.max(lastEffectMaxSeq, Number(initTurn.sequence));
+      }
     }
     if (olderCursor === null && typeof fresh.has_older === 'boolean') hasOlder = Boolean(fresh.has_older || trimmedOlder);
     else if (trimmedOlder) hasOlder = true;

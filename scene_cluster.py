@@ -190,11 +190,293 @@ def compute_shadow_clock(base_clock: dict | None, beat_count: int, weekday: str 
         return None
 
 
-def cluster_summary(cluster: dict, *, base_clock: dict | None = None, weekday: str = '') -> dict:
+_SHADOW_EDGE_HOLD_RE = re.compile(
+    r'寸止|临界点|临界边缘|摇摇欲坠|悬在.{0,8}(?:临界|边缘|高潮|顶峰)|悬停|吊着.{0,8}(?:呼吸|高潮|快感|临界|她)|故意放慢半拍|放慢半拍吊着|不肯轻易给个痛快|差最后.{0,4}(?:一步|一寸)|没真泄|未泄|还没泄'
+)
+_SHADOW_EDGE_NEG_RE = re.compile(
+    r'不再(?:悬停|吊着|放慢|憋着|忍着)|别(?:悬停|吊着|放慢|忍住)|不要(?:悬停|吊着|放慢|忍住)|不用忍|放行|冲破临界|不再控制'
+)
+
+
+def _extract_panel_int(panels, name: str, key: str, default: int = 0) -> int:
+    if isinstance(panels, dict):
+        row = panels.get(name)
+        if isinstance(row, dict) and row.get(key) is not None:
+            try:
+                return int(row.get(key))
+            except (TypeError, ValueError):
+                return default
+    elif isinstance(panels, list):
+        for line in panels:
+            if isinstance(line, str) and line.lstrip().startswith(f'[{name}]'):
+                m = re.search(rf'{re.escape(key)}\s*[:：]?\s*(-?\d+)', line)
+                if m:
+                    return int(m.group(1))
+    return default
+
+
+def compute_shadow_physiology(base_state: dict | None, cluster: dict | None) -> dict | None:
+    """Compute non-authoritative live physiology preview across unsealed cluster beats.
+
+    Purely derived in memory from save_state + pending-cluster beats (zero disk write,
+    zero mutation of base_state; authoritative Stage 2 + RoundStore WAL always supersedes on seal).
+    """
+    if not isinstance(base_state, dict) or not isinstance(cluster, dict):
+        return None
+    beats = cluster.get('beats') if isinstance(cluster.get('beats'), list) else []
+    if not beats:
+        return None
+    try:
+        import save_store
+        import injection_core as ic
+        import story_compiler as sc
+    except Exception:
+        return None
+
+    heroines = list(save_store.HEROINES)
+    panels = base_state.get('panels')
+    intl = base_state.get('intimate') if isinstance(base_state.get('intimate'), dict) else {}
+    if isinstance(cluster.get('cast'), list):
+        raw_cast = list(cluster['cast'])
+    elif isinstance(base_state.get('cast'), list):
+        raw_cast = list(base_state['cast'])
+    else:
+        loc_sh = str(cluster.get('location') or (((base_state.get('presence') or {}).get('徐志北') or {}).get('location') or ''))
+        pres_sh = base_state.get('presence') if isinstance(base_state.get('presence'), dict) else {}
+        raw_cast = [
+            h for h in heroines
+            if isinstance(pres_sh.get(h), dict) and str(pres_sh[h].get('location') or '') == loc_sh
+        ]
+    room_cast_sh = save_store.room_actors(intl, raw_cast) if raw_cast else []
+    cast_heroines = [h for h in heroines if h in room_cast_sh]
+
+    wet = {h: max(0, min(100, int((intl.get('wetness') or {}).get(h, 0) or 0))) for h in heroines}
+    org = {h: max(0, min(100, _extract_panel_int(panels, h, '高潮', 0))) for h in heroines}
+    des = {h: max(0, min(100, _extract_panel_int(panels, h, '欲望', 0))) for h in heroines}
+    dep = {h: max(0, min(100, _extract_panel_int(panels, h, '堕落', 0))) for h in heroines}
+    s_org = {h: max(0, int((intl.get('session_orgasms') or {}).get(h, 0) or 0)) for h in heroines}
+    ag = {
+        h: max(0, int(((intl.get('afterglow_window') or {}).get(h) or {}).get('turns') or 0))
+        if isinstance((intl.get('afterglow_window') or {}).get(h), dict) else 0
+        for h in heroines
+    }
+    held = {h for h in (intl.get('climax_held_targets') or ()) if h in heroines}
+    scene_active = bool(intl.get('scene_active'))
+    hp = intl.get('host_phys') if isinstance(intl.get('host_phys'), dict) else {}
+    h_clx = max(0, min(100, int(hp.get('climax', 0) or 0)))
+    h_des = max(0, min(100, int(hp.get('desire', 0) or 0)))
+    h_ref = max(0, min(2, int(hp.get('refractory', 0) or 0)))
+
+    for beat in beats:
+        if not isinstance(beat, dict):
+            continue
+        inp = str(beat.get('input') or '')
+        msgs = beat.get('messages') if isinstance(beat.get('messages'), list) else []
+        pb_meta = beat.get('playback') if isinstance(beat.get('playback'), dict) else None
+        unrevealed_partial = bool(pb_meta is not None and pb_meta.get('completed') is False and pb_meta.get('revealed') is not None)
+        if unrevealed_partial:
+            rev_n = max(0, int(pb_meta.get('revealed') or 0))
+            msgs = msgs[:rev_n]
+        prose = '\n'.join(
+            str(m.get('text') or '')
+            for m in msgs
+            if isinstance(m, dict) and m.get('kind') in ('narration', 'action')
+        )
+        if not prose and not unrevealed_partial and isinstance(beat.get('foreground_text'), str):
+            prose = '\n'.join(
+                ln for ln in beat['foreground_text'].splitlines()
+                if ln.lstrip().startswith(('[N]', '[A:'))
+            )
+        facts = ic._prose_facts(prose, cast_heroines) if (prose and cast_heroines) else []
+        prose_stopped = any(r.get('kind') == 'stop' and r.get('boundary') for r in facts)
+        if sc.contact_stopped(inp) or prose_stopped:
+            scene_active = False
+            held.clear()
+            for h in cast_heroines:
+                org[h] = max(0, org[h] - 15)
+                wet[h] = max(0, wet[h] - 15)
+            continue
+
+        acts_map = ic.infer_body_acts_from_prose(prose, {}, facts=facts) if (prose and cast_heroines) else {}
+        is_slow = bool(ic.slow_beat(inp) or ic.slow_beat(prose))
+        inp_release_edge = bool(_SHADOW_EDGE_NEG_RE.search(inp))
+        edge_intent_all = False
+        if not inp_release_edge:
+            edge_intent_all = bool(
+                _SHADOW_EDGE_HOLD_RE.search(inp)
+                or (_SHADOW_EDGE_HOLD_RE.search(prose) and not _SHADOW_EDGE_NEG_RE.search(prose))
+            )
+        named_edge_targets = {h for h in cast_heroines if h in inp} if (edge_intent_all and len(cast_heroines) > 1) else set()
+        male_stim = ic.detect_male_direct_stim(prose, facts=facts) if (prose and cast_heroines) else {}
+
+        onstage_max_wet = 0
+        for h in cast_heroines:
+            h_acts = list(acts_map.get(h) or ())
+            has_core = 'core' in h_acts
+            has_peak = any(r.get('kind') == 'peak' and r.get('occurred') and r.get('heroine') == h for r in facts)
+            has_intimate_touch = any(
+                r.get('kind') == 'touch' and r.get('occurred') and r.get('eligible', True)
+                and (int(r.get('rank') or 0) >= 2 or bool(r.get('zone')))
+                and r.get('heroine') == h
+                for r in facts
+            )
+            if h_acts or has_peak or has_intimate_touch:
+                scene_active = True
+
+            edge_for_h = bool(edge_intent_all and (not named_edge_targets or h in named_edge_targets))
+            if h_acts or has_peak:
+                pre_wet = wet[h]
+                prof_mult = float((ic.HEROINE_PHYS_PROFILE.get(h) or {}).get('wetness_gain_mult') or 1.0)
+                w_add = (18 if has_core else 8) + (max(3, int((des[h] - 20) * 0.20)) if des[h] >= 25 else 0)
+                if has_peak:
+                    w_add += 20
+                wet[h] = min(100, wet[h] + int(round(w_add * prof_mult)))
+                des[h] = min(100, des[h] + (10 if has_core else 6))
+
+                if ag[h] > 0 and org[h] == 0 and s_org[h] >= 1:
+                    org[h] = 35 if s_org[h] >= 2 else 25
+                raw_o = 22 if has_core else (12 if h_acts else 0)
+                if raw_o > 0:
+                    w_bon = 0.12 if wet[h] >= 85 else (0.06 if wet[h] >= 60 else 0.0)
+                    dry_pen = -0.12 if (has_core and pre_wet < 25) else 0.0
+                    mult = max(0.50, min(1.45, 0.72 + 0.35 * (des[h] / 100.0) + 0.25 * (dep[h] / 100.0) + w_bon + dry_pen))
+                    delta_o = int(round(raw_o * mult))
+                    if is_slow and not has_peak:
+                        delta_o //= 2
+                    next_o = org[h] + delta_o
+                else:
+                    next_o = org[h]
+
+                if edge_for_h and not has_peak:
+                    if next_o >= 95 or h in held:
+                        org[h] = 99
+                        held.add(h)
+                    else:
+                        org[h] = min(99, next_o)
+                elif has_peak or next_o >= 100:
+                    was_held = h in held
+                    org[h] = 0
+                    s_org[h] += 1
+                    ag[h] = 2
+                    held.discard(h)
+                    if was_held:
+                        wet[h] = min(100, wet[h] + 15)
+                else:
+                    org[h] = min(99, next_o)
+                    if ag[h] > 0:
+                        ag[h] = max(0, ag[h] - 1)
+            else:
+                if ag[h] > 0:
+                    ag[h] = max(0, ag[h] - 1)
+                if not scene_active:
+                    wet[h] = max(0, wet[h] - 10)
+                    org[h] = max(0, org[h] - 10)
+            if has_core and wet[h] > onstage_max_wet:
+                onstage_max_wet = wet[h]
+
+        host_released = any(ic.release_fact(r) for r in facts)
+        if host_released:
+            h_clx = 0
+            h_des = 20 if scene_active else 10
+            h_ref = 1
+        else:
+            hc_add = 0
+            if male_stim.get('core'):
+                hc_add = 14 + (3 if onstage_max_wet >= 80 else (1 if onstage_max_wet >= 50 else 0))
+            elif male_stim.get('service'):
+                hc_add = 10
+            if hc_add > 0:
+                if h_ref > 0:
+                    hc_add = max(1, hc_add // 2)
+                if is_slow:
+                    hc_add //= 2
+                h_clx = min(100, h_clx + hc_add)
+                h_des = min(100, h_des + 8)
+            elif scene_active and any(acts_map.get(h) for h in cast_heroines):
+                h_des = min(100, h_des + 5)
+            if h_ref > 0:
+                h_ref = max(0, h_ref - 1)
+
+    return {
+        'estimated': True,
+        'beat_count': len(beats),
+        'scene_active': bool(scene_active),
+        'wetness': wet,
+        'orgasm': org,
+        'climax_held_targets': [h for h in heroines if h in held],
+        'session_orgasms': s_org,
+        'afterglow_turns': ag,
+        'host_climax': h_clx,
+        'host_desire': h_des,
+        'host_refractory': h_ref,
+    }
+
+
+def apply_shadow_physiology_to_state(state: dict, shadow: dict | None) -> dict:
+    """Return an ephemeral shallow/deep copy of state overlaid with shadow physiology (never mutates input)."""
+    if not isinstance(state, dict) or not isinstance(shadow, dict) or not shadow.get('estimated'):
+        return state
+    out = dict(state)
+    intl = copy.deepcopy(state.get('intimate') if isinstance(state.get('intimate'), dict) else {})
+    if isinstance(shadow.get('wetness'), dict):
+        intl['wetness'] = {**(intl.get('wetness') or {}), **{k: int(v) for k, v in shadow['wetness'].items()}}
+    if isinstance(shadow.get('session_orgasms'), dict):
+        intl['session_orgasms'] = {**(intl.get('session_orgasms') or {}), **{k: int(v) for k, v in shadow['session_orgasms'].items()}}
+    if isinstance(shadow.get('climax_held_targets'), list):
+        intl['climax_held_targets'] = list(shadow['climax_held_targets'])
+    if isinstance(shadow.get('afterglow_turns'), dict):
+        ag_map = dict(intl.get('afterglow_window') or {})
+        for h, t_val in shadow['afterglow_turns'].items():
+            prev_slot = dict(ag_map.get(h)) if isinstance(ag_map.get(h), dict) else {
+                'turns': 0, 'orgasm_count': 0, 'fluid_relief_grace': False, 'aftercare_extended': False,
+            }
+            prev_slot['turns'] = max(0, int(t_val or 0))
+            if prev_slot['turns'] > 0:
+                prev_slot['orgasm_count'] = max(1, int((shadow.get('session_orgasms') or {}).get(h, 1) or 1))
+            ag_map[h] = prev_slot
+        intl['afterglow_window'] = ag_map
+    if 'scene_active' in shadow:
+        intl['scene_active'] = bool(shadow['scene_active'])
+    hp = dict(intl.get('host_phys') or {})
+    if shadow.get('host_climax') is not None:
+        hp['climax'] = max(0, min(100, int(shadow['host_climax'])))
+    if shadow.get('host_desire') is not None:
+        hp['desire'] = max(0, min(100, int(shadow['host_desire'])))
+    if shadow.get('host_refractory') is not None:
+        hp['refractory'] = max(0, min(2, int(shadow['host_refractory'])))
+    intl['host_phys'] = hp
+    out['intimate'] = intl
+
+    sh_org = shadow.get('orgasm') if isinstance(shadow.get('orgasm'), dict) else {}
+    panels = state.get('panels')
+    if sh_org and isinstance(panels, dict):
+        p_copy = copy.deepcopy(panels)
+        for h, ov in sh_org.items():
+            if isinstance(p_copy.get(h), dict):
+                p_copy[h]['高潮'] = max(0, min(100, int(ov)))
+        out['panels'] = p_copy
+    elif sh_org and isinstance(panels, list):
+        p_lines = []
+        for line in panels:
+            if isinstance(line, str):
+                replaced = line
+                for h, ov in sh_org.items():
+                    if replaced.lstrip().startswith(f'[{h}]'):
+                        replaced = re.sub(r'(高潮\s*)\d+(%?)', rf'\g<1>{max(0, min(100, int(ov)))}\g<2>', replaced, count=1)
+                        break
+                p_lines.append(replaced)
+            else:
+                p_lines.append(line)
+        out['panels'] = p_lines
+    return out
+
+
+def cluster_summary(cluster: dict, *, base_clock: dict | None = None, weekday: str = '', base_state: dict | None = None) -> dict:
     beats = cluster.get('beats') if isinstance(cluster.get('beats'), list) else []
     cnt = len(beats)
     soft_limit = int(cluster.get('soft_limit') or DEFAULT_SOFT_LIMIT)
     shadow_ck = compute_shadow_clock(base_clock, cnt, weekday=weekday) if (cnt > 0 and base_clock) else None
+    shadow_phys = compute_shadow_physiology(base_state, cluster) if (cnt > 0 and isinstance(base_state, dict)) else None
     out = {
         'active': cnt > 0,
         'count': cnt,
@@ -211,6 +493,8 @@ def cluster_summary(cluster: dict, *, base_clock: dict | None = None, weekday: s
     }
     if shadow_ck:
         out['shadow_clock'] = shadow_ck
+    if shadow_phys:
+        out['shadow_physiology'] = shadow_phys
     return out
 
 

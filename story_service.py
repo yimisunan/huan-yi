@@ -1350,9 +1350,18 @@ class StoryService:
             rt_cast = [str(m.get('speaker') or '') for m in target_msgs if isinstance(m, dict) and m.get('kind') == 'dialogue']
             rt_cast = list(dict.fromkeys([c for c in rt_cast if c in save_store.HEROINES] + list(rt_view.get('cast') or ())))
             rt_intl = rt_view.get('intimate') if isinstance(rt_view.get('intimate'), dict) else (rt_bundle.get('intimate') or {})
+            rt_panels = rt_bundle.get('panels') or rt_view.get('panels')
+            if source_kind == 'cluster':
+                rt_cl = scluster.load_cluster(self.root, save_epoch=self._save_epoch())
+                rt_sh = scluster.compute_shadow_physiology(rt_bundle, rt_cl) if (rt_cl and rt_cl.get('beats')) else None
+                if rt_sh:
+                    rt_sh_st = scluster.apply_shadow_physiology_to_state(rt_bundle, rt_sh)
+                    if isinstance(rt_sh_st.get('intimate'), dict):
+                        rt_intl = rt_sh_st['intimate']
+                    if rt_sh_st.get('panels'):
+                        rt_panels = rt_sh_st['panels']
             rt_priv = str(rt_intl.get('privacy') or 'open_public')
             rt_int_act = bool(intimate_level > 0 or rt_intl.get('scene_active'))
-            rt_panels = rt_bundle.get('panels') or rt_view.get('panels')
             rt_buffs = rt_bundle.get('buffs') or rt_view.get('buffs')
             rt_phys = rt_view.get('physiology')
             rt_vig = rt_bundle.get('vigilance') or rt_view.get('vigilance')
@@ -1364,6 +1373,7 @@ class StoryService:
                 'depravity_tiers': vd.build_heroine_depravity_voice_tiers(rt_panels, rt_cast, privacy=rt_priv, intimate_active=rt_int_act),
                 'shame_tiers': vd.build_heroine_shame_voice_tiers(rt_panels, rt_cast, acute_shame_map=rt_intl.get('acute_shame'), intimate_active=rt_int_act),
                 'orgasm_tiers': vd.build_heroine_orgasm_voice_tiers(rt_panels, rt_intl, rt_cast, intimate_active=rt_int_act),
+                'wetness_tiers': vd.build_heroine_wetness_voice_tiers(rt_panels, rt_intl, rt_cast, privacy=rt_priv, intimate_active=rt_int_act),
                 'creampie_tiers': vd.build_heroine_creampie_voice_tiers(rt_panels, rt_buffs, rt_phys, rt_cast, privacy=rt_priv),
                 'body_dev_tiers': vd.build_heroine_body_dev_voice_tiers(rt_panels, rt_intl, rt_cast, intimate_active=rt_int_act, privacy=rt_priv),
                 'stamina_tiers': vd.build_heroine_stamina_voice_tiers(rt_panels, rt_intl, rt_cast, intimate_active=rt_int_act),
@@ -2828,13 +2838,14 @@ class StoryService:
                     and state.get('last_cluster_pop_epoch') == epoch
                 ):
                     cur_cl_rep = scluster.load_cluster(self.root, save_epoch=epoch)
+                    st_rep_cl, _, _ = save_store.load_bundle(self.root, self.store._files())
                     return {
                         'status': 'undone',
                         'mode': 'cluster_pop',
                         'save_epoch': epoch,
                         'replayed': True,
                         'restored_input': str(state.get('last_cluster_pop_input') or ''),
-                        'cluster': scluster.cluster_summary(cur_cl_rep),
+                        'cluster': scluster.cluster_summary(cur_cl_rep, base_state=st_rep_cl),
                         'undo': self.undo_summary(),
                         'summary': cleaner.current_save_summary(self.root),
                     }
@@ -2864,13 +2875,14 @@ class StoryService:
                             restored_meetup_anchor_id=str((popped_pm.get('meetup_gap_anchor_id') if isinstance(popped_pm, dict) else '') or ''),
                             purge_beat_id=popped_bid,
                         )
+                    st_pop_cl, _, _ = save_store.load_bundle(self.root, self.store._files())
                     res_pop = {
                         'status': 'undone',
                         'mode': 'cluster_pop',
                         'save_epoch': epoch,
                         'replayed': False,
                         'restored_input': restored_in_pop,
-                        'cluster': scluster.cluster_summary(new_cl),
+                        'cluster': scluster.cluster_summary(new_cl, base_state=st_pop_cl),
                         'undo': self.undo_summary(),
                         'summary': cleaner.current_save_summary(self.root),
                     }
@@ -2994,7 +3006,7 @@ class StoryService:
             fast_ok = self._fast_lane_available()
             return {'world': world, 'settlement':settlement, 'playback': progress, 'history': history,
                     'has_older': has_older, 'stream_preview': preview,
-                    'cluster': scluster.cluster_summary(cluster, base_clock=base_clock_live, weekday=weekday_live),
+                    'cluster': scluster.cluster_summary(cluster, base_clock=base_clock_live, weekday=weekday_live, base_state=bundle_state_live),
                     'phone_badge': mi.phone_badge_summary(self.root, cur_epoch, bundle_state_live),
                     'micro_beats': {
                         'count': len(micro_st.get('items') or []),
@@ -3102,7 +3114,7 @@ class StoryService:
                         'history': [public_seg],
                         'world': ir.view(self.store, files) if progress['completed'] else None,
                         'settlement': None,
-                        'cluster': scluster.cluster_summary(new_cl),
+                        'cluster': scluster.cluster_summary(new_cl, base_state=bundle_state_pb),
                         'phone_badge': mi.phone_badge_summary(self.root, cur_epoch, bundle_state_pb),
                         'revision': rr._revision(files),
                         'state_version': self.store._ledger()['sequence'],
@@ -5091,7 +5103,12 @@ class StoryService:
                     }], st_b_ph)
             except Exception:
                 pass
-            summary = scluster.cluster_summary(new_cl)
+            st_sum_cl = None
+            try:
+                st_sum_cl, _, _ = save_store.load_bundle(self.root, files)
+            except Exception:
+                st_sum_cl = None
+            summary = scluster.cluster_summary(new_cl, base_state=st_sum_cl)
             after_pg_cl = self._post_turn_privacy_guard(
                 key, files, text=str(job.get('action') or ''), op=job.get('operation'),
             )
@@ -5426,7 +5443,12 @@ class StoryService:
                     'cut_line': str(last_msg.get('text') or '')[:160],
                     'reason': '玩家在话音未落时当场打断，未读后文已完全作废',
                 }
-                summary = scluster.cluster_summary(new_cl)
+                st_int_cl = None
+                try:
+                    st_int_cl, _, _ = save_store.load_bundle(self.root, self.store._files())
+                except Exception:
+                    st_int_cl = None
+                summary = scluster.cluster_summary(new_cl, base_state=st_int_cl)
                 follow_body = {
                     'request_id': follow_req_id,
                     'base_revision': rev,

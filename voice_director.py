@@ -392,25 +392,98 @@ def build_heroine_orgasm_voice_tiers(
             )
             out[h] = {'tier': 'edge', 'cue': cue}
         elif scene_on and s_org >= 2:
+            _multi_cues = {
+                '沈知韫': '连潮过载余颤：昔日沉稳低音彻底发软微哑，字句间藏不住急促碎喘与失力气音（绝对忠于原词并尊重停手）',
+                '苏婉青': '连潮过载余颤：柔软声线彻底绵哑湿润、夹着细碎哭喘与止不住的软颤气音（绝对忠于原词并尊重停手）',
+                '徐念薇': '连潮过载余颤：清冷吐字发紧发抖，强撑清醒却漏出压抑不住的细微抽气与软哑余颤（绝对忠于原词并尊重停手）',
+            }
             out[h] = {
                 'tier': 'multi_orgasm',
-                'cue': '连潮过载余颤：神经极敏、嗓音软哑带碎裂轻喘，句间自然漏出细微失力气音（100%忠于原词并尊重停手）',
+                'cue': _multi_cues.get(h, '连潮过载余颤：神经极敏、嗓音软哑带碎裂轻喘，句间自然漏出细微失力气音（绝对忠于原词并尊重停手）'),
             }
         elif ag_t > 0:
             if sag_t > 0:
+                _sag_cues = {
+                    '沈知韫': '同频绝顶余韵：低哑熟龄声线彻底褪去冷锋，呼吸滚烫发软、尾音裹着难得失神依恋轻叹（绝对忠于原词并尊重停手）',
+                    '苏婉青': '同频绝顶余韵：温软声线甜哑发颤、带着失神后的湿热气音与黏人轻叹（绝对忠于原词并尊重停手）',
+                    '徐念薇': '同频绝顶余韵：清冷声调少见放软微哑，呼吸温热略促、字尾藏着回神后的轻颤停顿（绝对忠于原词并尊重停手）',
+                }
                 out[h] = {
                     'tier': 'afterglow',
-                    'cue': '同频绝顶余韵：呼吸温热发软、声线微哑带着失神后的滚烫依恋轻叹（100%忠于原词并尊重停手）',
+                    'cue': _sag_cues.get(h, '同频绝顶余韵：呼吸温热发软、声线微哑带着失神后的滚烫依恋轻叹（绝对忠于原词并尊重停手）'),
                 }
             else:
+                _ag_cues = {
+                    '沈知韫': '绝顶余温未散：低沉声线偏轻微哑、句间带着回神稳气时的轻顿与余颤（绝对忠于原词并尊重停手）',
+                    '苏婉青': '绝顶余温未散：柔婉声线又轻又糯、偶带未散尽的绵软微喘与羞怯停顿（绝对忠于原词并尊重停手）',
+                    '徐念薇': '绝顶余温未散：清冽咬字尚留一丝轻哑与羞恼回神停顿，气息偏轻偏慢（绝对忠于原词并尊重停手）',
+                }
                 out[h] = {
                     'tier': 'afterglow',
-                    'cue': '绝顶余温未散：声线偏轻微哑、略带余颤停顿与回神后的柔缓气音（100%忠于原词并尊重停手）',
+                    'cue': _ag_cues.get(h, '绝顶余温未散：声线偏轻微哑、略带余颤停顿与回神后的柔缓气音（绝对忠于原词并尊重停手）'),
                 }
         elif scene_on and org >= 60:
+            _rise_cues = {
+                '沈知韫': '快感明显攀升：端庄低沉声线渐沉变浅，语尾压着克制不住的微热暗哑停顿（绝对忠于原词并尊重停手）',
+                '苏婉青': '快感明显攀升：温软声线渐显湿软微颤，话尾不自觉带出轻浅热气与软顿（绝对忠于原词并尊重停手）',
+                '徐念薇': '快感明显攀升：清冷吐字略紧微快，句尾压不住极轻的一缕发烫抽气（绝对忠于原词并尊重停手）',
+            }
             out[h] = {
                 'tier': 'rising',
-                'cue': '快感明显攀升：呼吸渐沉变浅，语尾偶带克制不住的微热轻顿（100%忠于原词并尊重停手）',
+                'cue': _rise_cues.get(h, '快感明显攀升：呼吸渐沉变浅，语尾偶带克制不住的微热轻顿（绝对忠于原词并尊重停手）'),
+            }
+    return out
+
+
+def build_heroine_wetness_voice_tiers(
+    panels,
+    intimate: dict | None = None,
+    cast: list[str] | tuple[str, ...] | None = None,
+    *,
+    privacy: str = 'open_public',
+    intimate_active: bool = False,
+) -> dict[str, dict]:
+    """Build dynamic wetness voice cues (covert high-wet embarrassment & intimate slick breath; silent at stamina<=35; zero digits)."""
+    panel_map = _parse_voice_panel_map(panels)
+    if not panel_map:
+        return {}
+    intl = intimate if isinstance(intimate, dict) else {}
+    wet_map = intl.get('wetness') if isinstance(intl.get('wetness'), dict) else {}
+    scene_on = bool(intimate_active or intl.get('scene_active'))
+    eff_priv = str(privacy or intl.get('privacy') or 'open_public')
+    is_covert = eff_priv in ('open_public', 'semi_open', 'thin_wall', 'under_cover')
+    names = [h for h in (cast or VOICED_HEROINES) if h in VOICED_HEROINES]
+    covert_cues = {
+        '沈知韫': '湿透暗藏羞窘：强端董事长冷稳声线却暗忌衣下湿黏破绽被察觉，尾音微紧带极轻屏息（绝对忠于原词并尊重停手）',
+        '苏婉青': '湿透暗藏羞窘：表面温软应酬却心虚耳热，句尾发轻发虚、暗藏强抑慌意气音（绝对忠于原词并尊重停手）',
+        '徐念薇': '湿透暗藏羞窘：清冷咬字刻意加快保持镇定，尾音紧绷透出藏不住的羞恼微颤（绝对忠于原词并尊重停手）',
+    }
+    intimate_cues = {
+        '沈知韫': '高湿失守低喘：端庄外壳下呼吸湿热发哑，句间带克制不住的沉软微颤气声（绝对忠于原词并尊重停手）',
+        '苏婉青': '高湿失守低喘：丰沛湿软下声线彻底发糯发甜，句尾黏软带细碎湿润轻喘（绝对忠于原词并尊重停手）',
+        '徐念薇': '高湿失守低喘：清冷语调染上急促发烫气音，越强压越显羞耻失守微颤（绝对忠于原词并尊重停手）',
+    }
+    out: dict[str, dict] = {}
+    for h in names:
+        row = panel_map.get(h)
+        if not isinstance(row, dict):
+            continue
+        try:
+            sta = int(row.get('体力', 100) if row.get('体力') is not None else 100)
+            wet = int(wet_map.get(h, 0) or 0)
+        except (TypeError, ValueError):
+            continue
+        if sta <= 35:
+            continue
+        if is_covert and (not scene_on) and wet >= 75:
+            out[h] = {
+                'tier': 'wet_covert',
+                'cue': covert_cues.get(h, '湿透暗藏羞窘：表面维持克制却难掩局促屏息与微颤（绝对忠于原词并尊重停手）'),
+            }
+        elif scene_on and wet >= 80:
+            out[h] = {
+                'tier': 'wet_intimate',
+                'cue': intimate_cues.get(h, '高湿失守低喘：呼吸湿热发软、尾音带细碎轻喘（绝对忠于原词并尊重停手）'),
             }
     return out
 
@@ -569,11 +642,28 @@ def build_heroine_stamina_voice_tiers(
     intl = intimate if isinstance(intimate, dict) else {}
     cast_list = [h for h in (cast or VOICED_HEROINES) if h in VOICED_HEROINES]
     ag_map = intl.get('afterglow_window') if isinstance(intl.get('afterglow_window'), dict) else {}
+    sess_orgs = intl.get('session_orgasms') if isinstance(intl.get('session_orgasms'), dict) else {}
+    sag_map = intl.get('synced_afterglow') if isinstance(intl.get('synced_afterglow'), dict) else {}
     scene_on = bool(intimate_active or intl.get('scene_active'))
     languor_cues = {
         '沈知韫': '情欲软瘫微喘：体能渐虚却强端威仪，声线低哑轻颤、句尾藏着极轻的一丝失力换气（绝对忠于原词并尊重停手）',
         '苏婉青': '情欲软瘫微喘：连番纠缠后腰软失力，声线湿软发糯、尾音带细碎轻喘与柔弱乞缓感（绝对忠于原词并尊重停手）',
         '徐念薇': '情欲软瘫微喘：肩背发软仍咬牙撑着清醒，声线偏冷紧哑、字句间透出压不住的细颤轻吸（绝对忠于原词并尊重停手）',
+    }
+    languor_multi_cues = {
+        '沈知韫': '连潮过载软瘫气声：连番绝顶后彻底失力微哑，平日冷稳语调化作极轻断续气音与无力余颤（绝对忠于原词并尊重停手）',
+        '苏婉青': '连潮过载软瘫气声：接连失守后浑身绵软虚脱，声线极轻湿糯、夹着细弱乞缓哭喘气音（绝对忠于原词并尊重停手）',
+        '徐念薇': '连潮过载软瘫气声：多次绝顶耗尽气力仍倔强咬字，声线轻哑发抖、句间溢出极细碎失力吸气（绝对忠于原词并尊重停手）',
+    }
+    languor_sync_cues = {
+        '沈知韫': '同频绝顶脱力余韵：共赴顶峰后疲软发烫，声线低轻柔和微哑，尾音带难得卸防后的滚烫轻叹（绝对忠于原词并尊重停手）',
+        '苏婉青': '同频绝顶脱力余韵：同频失神后软成一团，声线极轻甜哑、裹着依恋微颤与柔缓气音（绝对忠于原词并尊重停手）',
+        '徐念薇': '同频绝顶脱力余韵：清醒共坠后气力渐空，清冷声线柔化发轻微哑、字尾留着温热停顿（绝对忠于原词并尊重停手）',
+    }
+    languor_ag_cues = {
+        '沈知韫': '绝顶脱力余温气声：高潮耗体后呼吸轻浅微哑，强撑体面却透出软瘫回神时的细弱停顿（绝对忠于原词并尊重停手）',
+        '苏婉青': '绝顶脱力余温气声：高潮余韵里绵软无力，声线轻飘湿软、带着柔缓气音与羞怯轻叹（绝对忠于原词并尊重停手）',
+        '徐念薇': '绝顶脱力余温气声：失守后肩背酸软乏力，清冽声线压得极轻带一丝回神后的涩哑轻顿（绝对忠于原词并尊重停手）',
     }
     out: dict[str, dict] = {}
     for h in cast_list:
@@ -589,12 +679,22 @@ def build_heroine_stamina_voice_tiers(
         ag_slot = ag_map.get(h) if isinstance(ag_map.get(h), dict) else {}
         try:
             ag_turns = int(ag_slot.get('turns', 0) or 0)
+            s_org = int(sess_orgs.get(h, 0) or 0)
+            sag_t = int(sag_map.get(h, 0) or 0)
         except (TypeError, ValueError):
-            ag_turns = 0
+            ag_turns, s_org, sag_t = 0, 0, 0
         if scene_on or ag_turns > 0:
+            if ag_turns > 0 and sag_t > 0:
+                cue_sel = languor_sync_cues.get(h, languor_cues.get(h, '同频脱力余韵（绝对忠于原词并尊重停手）'))
+            elif scene_on and s_org >= 2:
+                cue_sel = languor_multi_cues.get(h, languor_cues.get(h, '连潮软瘫微喘（绝对忠于原词并尊重停手）'))
+            elif ag_turns > 0:
+                cue_sel = languor_ag_cues.get(h, languor_cues.get(h, '绝顶脱力余温（绝对忠于原词并尊重停手）'))
+            else:
+                cue_sel = languor_cues.get(h, '情欲软瘫微喘：体能渐虚、声线轻哑微颤并尊重停手（绝对忠于原词）')
             out[h] = {
                 'tier': 'languor_breath',
-                'cue': languor_cues.get(h, '情欲软瘫微喘：体能渐虚、声线轻哑微颤并尊重停手（绝对忠于原词）'),
+                'cue': cue_sel,
             }
     return out
 
@@ -1144,6 +1244,7 @@ def should_run_voice_director(
     depravity_tiers: dict[str, dict] | None = None,
     shame_tiers: dict[str, dict] | None = None,
     orgasm_tiers: dict[str, dict] | None = None,
+    wetness_tiers: dict[str, dict] | None = None,
     creampie_tiers: dict[str, dict] | None = None,
     body_dev_tiers: dict[str, dict] | None = None,
     stamina_tiers: dict[str, dict] | None = None,
@@ -1186,6 +1287,11 @@ def should_run_voice_director(
         isinstance(orgasm_tiers, dict)
         and orgasm_tiers
         and any((orgasm_tiers.get(sp) or {}).get('tier') in ('edge', 'multi_orgasm') for sp in speakers)
+    )
+    wet_speaker = bool(
+        isinstance(wetness_tiers, dict)
+        and wetness_tiers
+        and any((wetness_tiers.get(sp) or {}).get('tier') in ('wet_covert', 'wet_intimate') for sp in speakers)
     )
     creampie_speaker = bool(
         isinstance(creampie_tiers, dict)
@@ -1234,7 +1340,7 @@ def should_run_voice_director(
         and hidden_tiers
         and any((hidden_tiers.get(sp) or {}).get('tier') in ('keepsake_confront', 'masturbation_guilt', 'inter_heroine_rival', 'public_mask_tremble', 'resentful_cold', 'resentful_tremble', 'coy_dissonance') for sp in speakers)
     )
-    return bool(eff_tier == 'drama' or intimate_active or tension_high or high_des_speaker or high_dep_speaker or acute_shame_speaker or high_org_speaker or creampie_speaker or body_dev_speaker or stamina_speaker or control_speaker or vigilance_speaker or item_speaker or cycle_speaker or hidden_speaker or detect_high_tension_messages(messages))
+    return bool(eff_tier == 'drama' or intimate_active or tension_high or high_des_speaker or high_dep_speaker or acute_shame_speaker or high_org_speaker or wet_speaker or creampie_speaker or body_dev_speaker or stamina_speaker or control_speaker or vigilance_speaker or item_speaker or cycle_speaker or hidden_speaker or detect_high_tension_messages(messages))
 
 
 def _tier_directive_card(tier: str, tts_model: str) -> str:
@@ -1335,6 +1441,7 @@ def build_voice_director_prompt(
     depravity_tiers: dict[str, dict] | None = None,
     shame_tiers: dict[str, dict] | None = None,
     orgasm_tiers: dict[str, dict] | None = None,
+    wetness_tiers: dict[str, dict] | None = None,
     creampie_tiers: dict[str, dict] | None = None,
     body_dev_tiers: dict[str, dict] | None = None,
     stamina_tiers: dict[str, dict] | None = None,
@@ -1456,6 +1563,7 @@ def build_voice_director_prompt(
         ('item_wardrobe_cues', item_tiers),
         ('hidden_state_cues', hidden_tiers),
         ('creampie_cues', creampie_tiers),
+        ('wetness_cues', wetness_tiers),
         ('shame_cues', shame_tiers),
         ('body_dev_cues', body_dev_tiers),
         ('control_cues', control_tiers),
@@ -1490,6 +1598,12 @@ def build_voice_director_prompt(
             if _key == 'item_wardrobe_cues' and _t_name == 'tipsy_soft' and _hid_t == 'resentful_cold':
                 continue
             if _key == 'hidden_state_cues' and _t_name == 'adrenaline_flush' and _vig_t == 'checkin_double_mask':
+                continue
+            if _key == 'wetness_cues' and (
+                _hid_t == 'resentful_cold'
+                or _vig_t == 'exposed_cornered'
+                or (_t_name == 'wet_covert' and _cp_t == 'fluid_public')
+            ):
                 continue
             if _key == 'desire_cues' and _t_name in ('mild', 'warm') and (
                 _hid_t == 'resentful_cold' or _vig_t in ('exposed_cornered', 'covert_hush')

@@ -1262,6 +1262,11 @@ def _sanitize_milestone_echo_for_stage1(kind, summary):
 
 
 _FIRST_TRIGGER_AFTERSHOCK = {
+    '首次绝顶': {
+        '沈知韫': '【生涯首次绝顶余震】端庄自持半生的母亲躯体首度在亲生儿子掌控下失控攀上绝顶，理智骤然空白又被强烈伦理自厌与滚烫余颤反复撕扯，眼尾潮红失神良久难回威严',
+        '苏婉青': '【生涯首次绝顶余震】婚后从未体验过的失控战栗首度在禁忌怀抱里炸开，她浑身绵软潮红、眼尾含泪紧攥你衣角，愧疚与蚀骨欢愉同时刻进骨髓',
+        '徐念薇': '【生涯首次绝顶余震】向来清醒孤傲的防线首度被滚烫绝顶彻底击穿，瓷白躯壳失控轻颤、红着眼尾死盯你却连句硬话都咬不稳，自此再难假装无事发生',
+    },
     '内射': {
         '沈知韫': '【生涯首次承精余震】理性高墙首度被滚烫灌注击穿，腹底陌生灼烫与端庄体面剧烈撕扯，神思短暂失重却说不出赶人的话',
         '苏婉青': '【生涯首次承精余震】婚约背德感与体内实打实的温热填满同时涌来，眼尾泛红轻颤、既羞耻惶恐又本能攥紧你衣袖',
@@ -1506,6 +1511,15 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
                     phys_parts.append(f'肉棒滚烫胀硬、龟头紧绷逼近射精临界(小腹发紧克制控场{edge_tag}，严禁代打擅自射精)')
             elif h_climax >= 40:
                 phys_parts.append('宿主快感明显攀升(下身肉棒彻底硬挺发烫、柱身充血敏感)')
+            if h_climax >= 80 and h_ref == 0 and intl.get('scene_active'):
+                _wet_m_host = intl.get('wetness') if isinstance(intl.get('wetness'), dict) else {}
+                _room_h_host = [h for h in save_store.room_actors(intl, (state or {}).get('cast', [])) if h in save_store.HEROINES]
+                _sess_p_host = [h for h in (intl.get('session_participants') or ()) if h in _room_h_host]
+                _active_h_host = _sess_p_host or _room_h_host
+                _wet_partners = [h for h in _active_h_host if _safe_int(_wet_m_host.get(h), 0) >= 80]
+                if _wet_partners:
+                    _wp_lbl = '/'.join(_wet_partners) if len(_wet_partners) > 1 else _wet_partners[0]
+                    phys_parts.append(f'双向官能对冲：{_wp_lbl}湿透绞吸正狠狠拉扯龟头神经，须压住呼吸控欲（禁代打释放）')
         if h_des >= 85:
             if physical and h_climax >= 80:
                 phys_parts.append('宿主欲火高炽·控欲边缘(推进或克制全由玩家定夺)')
@@ -2292,18 +2306,33 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
         hp_sc_h = intl.get('host_phys') if isinstance(intl.get('host_phys'), dict) else {}
         host_clx_sc = _safe_int(hp_sc_h.get('climax'), 0)
         host_ref_sc = _safe_int(hp_sc_h.get('refractory'), 0)
-        # Delta pulse detection: check whether last settlement raised this heroine's desire across a low/mid tier
+        # Delta pulse detection: check whether last settlement crossed desire / wetness / orgasm thresholds
         _last_st_sc = (state or {}).get('last_settlement') if isinstance((state or {}).get('last_settlement'), dict) else {}
         _just_des_pulse = False
+        _just_wet_cross = 0
+        _just_org_cross = 0
         for _chg_sc in (_last_st_sc.get('changes') or ()):
-            if (isinstance(_chg_sc, dict) and _chg_sc.get('target') == name
-                    and _chg_sc.get('attribute') == '欲望' and _safe_int(_chg_sc.get('delta'), 0) > 0):
-                _b_d = _safe_int(_chg_sc.get('before'), 0)
-                _a_d = _safe_int(_chg_sc.get('after'), desire)
-                if _a_d == desire and any(_b_d < thr <= _a_d for thr in (20, 35, 50)):
+            if not isinstance(_chg_sc, dict) or _chg_sc.get('target') != name:
+                continue
+            _c_attr = _chg_sc.get('attribute')
+            _c_del = _safe_int(_chg_sc.get('delta'), 0)
+            _c_bef = _safe_int(_chg_sc.get('before'), 0)
+            _c_aft = _safe_int(_chg_sc.get('after'), 0)
+            if _c_attr == '欲望' and _c_del > 0:
+                if _c_aft == desire and any(_c_bef < thr <= _c_aft for thr in (20, 35, 50)):
                     _just_des_pulse = True
-                    break
+            elif _c_attr == '湿润' and _c_del > 0 and _c_aft == wet_val:
+                for _wthr in (80, 50, 25):
+                    if _c_bef < _wthr <= _c_aft:
+                        _just_wet_cross = _wthr
+                        break
+            elif _c_attr == '高潮' and _c_del > 0 and _c_aft == orgasm:
+                for _othr in (80, 40):
+                    if _c_bef < _othr <= _c_aft:
+                        _just_org_cross = _othr
+                        break
         if relevant and scene_on:
+            _org_cross_pfx = '刚被推过临界线，' if _just_org_cross >= 80 else ('刚被推入明显快感攀升段，' if _just_org_cross >= 40 else '')
             if name in climax_held_sc or orgasm >= 99:
                 _edge_anchor = {
                     '沈知韫': '【寸止临界崩溃】被死死吊在高潮前最后一寸，小腹抽紧、腿根发抖、穴肉高频绞吸，嗓音压哑发颤、眼尾潮红却仍死咬端庄不肯轻易求饶',
@@ -2317,11 +2346,28 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
                     '苏婉青': '逼近高潮顶点，沉甸雪白奶子随急促呼吸剧烈晃动、浑身奶白皮肉透粉泛汗、阴唇肿胀湿滑紧夹，甜哑哭喘几乎压不住',
                     '徐念薇': '逼近高潮顶点，冷白脸颊颧骨炸开大片刺眼潮红、偏凉细腕与十指剧烈发抖、紧致穴肉高频抽搐绞紧，黑眸烧红仍倔强咬字发颤',
                 }.get(name, '逼近高潮顶点，小腹抽紧、腿根剧烈发抖、穴肉高频绞吸，气息碎乱急促')
-                somatic_lead.append(_peak_anchor)
+                somatic_lead.append(_org_cross_pfx + _peak_anchor)
             elif orgasm >= 70:
-                somatic_lead.append('高潮感迅速攀升，小腹发紧微颤、乳头充血硬挺、湿热穴肉收紧抽动，呼吸彻底失衡')
+                _org70_anchor = {
+                    '沈知韫': '高潮感迅速攀升，小腹抽紧微颤、饱满腰臀难以自控地紧绷迎合，冷艳声线开始发哑失稳',
+                    '苏婉青': '高潮感迅速攀升，雪白胸乳充血发烫、湿热穴肉一阵阵软紧抽吸，柔糯呼吸彻底失衡带出细碎哭喘',
+                    '徐念薇': '高潮感迅速攀升，冷白颧骨与耳尖烧红发烫、十指紧抓支点骨节泛白，极窄穴口开始不受控抽动',
+                }.get(name, '高潮感迅速攀升，小腹发紧微颤、乳头充血硬挺、湿热穴肉收紧抽动，呼吸彻底失衡')
+                somatic_lead.append(_org_cross_pfx + _org70_anchor)
             elif orgasm >= 40:
-                somatic_lead.append('肉体刺激持续叠加，胸口与颈侧泛红出汗、乳尖发硬、大腿根绷颤、压抑喘息藏不住')
+                _org40_anchor = {
+                    '沈知韫': '肉体刺激持续叠加，端庄颈侧与胸口泛起熟红细汗、粉褐乳尖硬挺，大腿根绷颤却仍强压低喘',
+                    '苏婉青': '肉体刺激持续叠加，奶白上胸与锁骨透粉发烫、腰窝软塌轻颤，湿软喘息从微张润唇溢出来',
+                    '徐念薇': '肉体刺激持续叠加，瓷白肩背泛出薄红热意、偏凉细腕轻抖，淡粉薄唇咬紧却藏不住骤浅抽气',
+                }.get(name, '肉体刺激持续叠加，胸口与颈侧泛红出汗、乳尖发硬、大腿根绷颤、压抑喘息藏不住')
+                somatic_lead.append(_org_cross_pfx + _org40_anchor)
+            elif orgasm >= 20:
+                _org20_anchor = {
+                    '沈知韫': '敏处初生隐秘麻意，呼吸微不可察地重了半拍，平日沉稳神色下腰腹悄然绷紧',
+                    '苏婉青': '肌肤被触处浮起细微酥麻微澜，睫羽轻颤、呼吸渐热微浅，身子比嘴上更早松软',
+                    '徐念薇': '冷白皮肤下泛起第一缕不受控的酥麻紧缩，她微蹙眉梢想稳住清醒却藏不住指尖轻颤',
+                }.get(name, '敏处初起细微酥麻感，呼吸变浅、腰腹微绷，快感正在缓慢聚拢')
+                somatic_lead.append(_org20_anchor)
             if orgasm >= 75 and host_clx_sc >= 75 and host_ref_sc == 0:
                 somatic_lead.append('【双人同频窗口】她小穴高频绞紧抽搐与你临射临界高度重合，顺势顶弄极易共赴同频高潮（不代打释放）')
         _stopped_now_sc = bool((state or {}).get('contact_stopped')) or contact_stopped(text)
@@ -2407,12 +2453,23 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
                     somatic_lead.append(('刚被方才那一瞬勾得升温，' + _early_daily_des) if _just_des_pulse else _early_daily_des)
             _wd_tr_wet = ic.collect_equipped_wardrobe_traits(state, name) if isinstance(state, dict) else set()
             _att_st_wet = str((attire_map.get(name) or {}).get('state') or 'neat') if isinstance(attire_map.get(name), dict) else 'neat'
+            _wet_cross_pfx = (
+                '刚彻底决堤泛滥，' if _just_wet_cross >= 80
+                else ('刚被挑逗出明显水光，' if _just_wet_cross >= 50
+                      else ('刚由干涩化出第一缕湿润潮意，' if _just_wet_cross >= 25 else ''))
+            )
             if wet_val >= 80:
                 _wet_top = {
                     '沈知韫': '腿心阴唇充血肿胀泛亮、小穴深处淫水泛滥湿透滑腻，端庄熟女外壳下贴合抽动极易带出清晰黏腻水声',
                     '苏婉青': '丰沛体质下阴唇肿胀湿亮、小穴淫水泛滥近乎顺腿根淌出透明水光，稍一贴近揉顶便泛起黏腻水声与腿根轻颤',
                     '徐念薇': '瓷白清冷外壳下腿心阴唇充血深红湿亮、极窄小穴淫水泛滥滚烫滑腻，稍一触碰便带出刺眼水光与剧烈颤栗',
                 }.get(name, '阴唇充血湿亮、小穴深处淫水泛滥滑腻，贴合抽动极易带出清晰黏腻水声')
+                if aff < 45 and (dep >= 20 or shame < 55):
+                    _wet_top += '；心底记恨自厌却拦不住身下诚实泛滥，越想冷硬抽离、腿心湿腻背叛感越刺痛屈辱'
+                elif aff >= 65 and dep < 20:
+                    _wet_top += '；隐秘偏心与伦理高墙激烈对撞，被彻底濡湿的慌乱羞窘几乎无处藏匿'
+                elif aff >= 65 and dep >= 30:
+                    _wet_top += '；深渊共犯默契下愈发纵情泛滥'
                 if bool({'sheer', 'open_crotch'} & _wd_tr_wet):
                     if scene_on or _att_st_wet != 'neat':
                         _wet_top += '，贴身薄纱/开档布料被淫水浸得半透明黏贴皮肉，湿亮轮廓愈难遮掩'
@@ -2420,11 +2477,28 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
                         _wet_top += '，衣下贴身薄纱/开档布料被浸得湿黏发凉紧贴皮肉（仅当事人本人可感，外人不可见）'
                 if priv_now in ('open_public', 'semi_open', 'thin_wall'):
                     _wet_top += '，身处半公开或隔墙环境只能暗并腿根藏住细微黏腻水声'
-                somatic_lead.append(_wet_top + '（外衣水痕须严格按实际接触与遮挡书写，禁凭空写外衣水痕）')
+                somatic_lead.append(_wet_cross_pfx + _wet_top + '（外衣水痕须严格按实际接触与遮挡书写，禁凭空写外衣水痕）')
             elif wet_val >= 50:
-                somatic_lead.append('腿心阴唇温热湿润、穴口已泛出明显滑腻透明水光，指探或进入时湿滑顺畅且敏感度大增（外衣水痕须严格按实际接触与遮挡书写）')
+                _wet_mid = {
+                    '沈知韫': '腿心阴唇温热湿润、穴口已泛出明显滑腻透明水光，熟女端庄外壳下指探或进入湿滑顺畅且极难再装镇定',
+                    '苏婉青': '腿心阴唇温热湿润、穴口已泛出明显滑腻透明水光，丰沛身段透出暖甜体香、指探贴磨顺滑敏感大增',
+                    '徐念薇': '清冷外壳下腿心阴唇明显湿热泛亮、窄小穴口软化渗出透明水光，触碰时的滑腻反差令她耳尾绯红紧绷',
+                }.get(name, '腿心阴唇温热湿润、穴口已泛出明显滑腻透明水光，指探或进入时湿滑顺畅且敏感度大增')
+                somatic_lead.append(_wet_cross_pfx + _wet_mid + '（外衣水痕须严格按实际接触与遮挡书写）')
             elif (scene_on and wet_val >= 25) or wet_val >= 40:
-                somatic_lead.append('腿心阴唇初生温热潮意与细微湿滑水光，穴口在滚烫刺激下开始软化松动（外衣水痕须严格按实际接触与遮挡书写，禁凭空写水痕）')
+                _wet_early = {
+                    '沈知韫': '腿心阴唇初生温热潮意与细微湿滑水光，这位端庄生母的穴口在滚烫刺激下开始违背理智软化松动',
+                    '苏婉青': '腿心阴唇已悄然渗出温热潮意与细亮水光，丰软身段在贴磨挑逗下迅速松软泛湿',
+                    '徐念薇': '偏凉腿心初生一线温热湿滑水光，极窄穴口微微松动，理智察觉身下变软更添羞恼紧绷',
+                }.get(name, '腿心阴唇初生温热潮意与细微湿滑水光，穴口在滚烫刺激下开始软化松动')
+                somatic_lead.append(_wet_cross_pfx + _wet_early + '（外衣水痕须严格按实际接触与遮挡书写，禁凭空写水痕）')
+            elif scene_on and relevant and wet_val < 25:
+                _wet_dry = {
+                    '沈知韫': '腿心穴口此刻尚显干涩紧绷、未及濡软，若贸然硬推深处会生明显阻滞与皱眉冷拒，宜先贴合敏点耐性前戏挑逗润泽（禁凭空写泛滥淫水或泥泞水声）',
+                    '苏婉青': '身下此刻尚处干涩紧致、未及泛水，直接强闯深处易令她吃痛蹙眉退缩，先温热揉挑哄软润湿方能顺畅承接（禁凭空写泛滥淫水或泥泞水声）',
+                    '徐念薇': '极窄穴口此刻尚显干涩紧绷、毫无湿滑余地，冒进硬探只会带来刺痛阻力与清醒冷拒，须先慢热撩拨逼出第一缕潮意（禁凭空写泛滥淫水或泥泞水声）',
+                }.get(name, '穴口尚显干涩紧绷、未及濡润，贸然直入阻力明显，宜先轻挑前戏润泽（禁凭空写泛滥淫水或水声）')
+                somatic_lead.append(_wet_dry)
             if npc_st > 15 and (not is_preg_sc) and (not phys_masked_sc) and h_phase_sc:
                 if h_phase_sc == '排卵高欲期':
                     _cyc_line = {
@@ -2451,11 +2525,14 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
                             '徐念薇': '生理节律（温养暖融）：温热参露驱散周身凉倦，清冷眉眼罕见染上柔暖松懈，即便深处相逼也少了几分冷拒锋芒',
                         }.get(name, '生理节律（温养暖融）：温热参露暖流护体卸防，浑身发暖柔顺、深处推进亦能从容承受')
                     else:
-                        _cyc_line = {
-                            '沈知韫': '生理节律（温养倦软）：冷硬董事长外壳少见透出几分倦怠思暖，温和照料或唇手胸足等迂回轻柔侍奉极易令她卸防发软；若蛮横强推深处则易激起加倍抵触',
-                            '苏婉青': '生理节律（温养倦软）：身子略显怯凉倦懒、格外贪恋掌心暖意与贴身哄劝，顺势转入唇舌或手胸等非核心侍奉极易乖顺耳热；强行粗暴深推则易委屈抗拒',
-                            '徐念薇': '生理节律（温养倦软）：清冷眉眼添了几分倦意怕冷，嘴硬不肯示弱却极吃温热照料与指尖足踝间的迂回磨蹭；强行直入深处易遭冷拒',
-                        }.get(name, '生理节律（温养倦软）：身子略显倦懒思暖，宜温和照料或口手胸足等迂回侍奉，蛮横深推易增抵触')
+                        if scene_on and (orgasm >= 80 or name in climax_held_sc or int(sess_orgasms.get(name, 0) or 0) >= 2):
+                            _cyc_line = '生理节律（温养倦软）：体能偏软、深推负荷较重，唇手胸足迂回亦极易牵动失守'
+                        else:
+                            _cyc_line = {
+                                '沈知韫': '生理节律（温养倦软）：冷硬董事长外壳少见透出几分倦怠思暖，温和照料或唇手胸足等迂回轻柔侍奉极易令她卸防发软；若蛮横强推深处则易激起加倍抵触',
+                                '苏婉青': '生理节律（温养倦软）：身子略显怯凉倦懒、格外贪恋掌心暖意与贴身哄劝，顺势转入唇舌或手胸等非核心侍奉极易乖顺耳热；强行粗暴深推则易委屈抗拒',
+                                '徐念薇': '生理节律（温养倦软）：清冷眉眼添了几分倦意怕冷，嘴硬不肯示弱却极吃温热照料与指尖足踝间的迂回磨蹭；强行直入深处易遭冷拒',
+                            }.get(name, '生理节律（温养倦软）：身子略显倦懒思暖，宜温和照料或口手胸足等迂回侍奉，蛮横深推易增抵触')
                     somatic_lead.append(_cyc_line + '（忌直写经期病状或周期术语）')
                 elif h_phase_sc == '卵泡清醒期' and (scene_on or desire >= 45):
                     # 亲密临近高潮或已进入情欲软瘫时，跳过与之直接冲突的「体能与思绪充沛清醒」常驻句
@@ -2643,11 +2720,11 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
                     flags.append(res_cue)
             just_first_map = mech.get('just_first_triggered') if isinstance(mech.get('just_first_triggered'), dict) else {}
             just_first_keys = just_first_map.get(name) if isinstance(just_first_map.get(name), (list, tuple)) else ()
-            for _fk in ('内射', 'C_重度', 'C_深度'):
+            for _fk in ('首次绝顶', '内射', 'C_重度', 'C_深度'):
                 if _fk in just_first_keys:
                     _fk_cue = (_FIRST_TRIGGER_AFTERSHOCK.get(_fk) or {}).get(name)
                     if _fk_cue:
-                        flags.append(_fk_cue)
+                        somatic_lead.insert(0, _fk_cue)
                     break
         if (not remote) and ('stealth_cover' in h_skills_sc):
             stealth_priv = str(intl.get('privacy') or '')
@@ -2659,11 +2736,39 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
         s_org = int(sess_orgasms.get(name, 0) or 0)
         if relevant and s_org:
             if s_org >= 3:
-                somatic_lead.append('本场已连潮多次处于过载失神边缘，双腿发软难以自持、敏感带极度脆弱，宜温存收束或承受高耗体透支')
+                _chain3 = {
+                    '沈知韫': '本场已连潮多次处于过载失神边缘，平日端稳的沈董双腿发软撑不住身子、穴肉一触即痉挛，沙哑余喘里再端不起半分威仪，宜温存收束或承受高耗体透支',
+                    '苏婉青': '本场已连潮多次彻底软成一滩春水，眼尾泪光盈盈、敏感带一碰便哭喘失声，宜温柔抱紧收束或承受剧烈透支',
+                    '徐念薇': '本场已连潮多次逼近清醒失神临界，冷白躯壳微颤汗湿、敏感带极度脆弱，咬肿下唇连反驳都发不出完整字音，宜缓气收束或承受高耗体透支',
+                }.get(name, '本场已连潮多次处于过载失神边缘，双腿发软难以自持、敏感带极度脆弱，宜温存收束或承受高耗体透支')
+                somatic_lead.append(_chain3)
             elif s_org == 2:
-                somatic_lead.append('本场已连潮两次，神经门槛骤降，原本轻柔的触碰便会激起过载战栗与失声潮涌')
+                _chain2 = {
+                    '沈知韫': '本场已连潮两次，神经门槛骤降，原本最克制的女掌舵一经轻触便会腰颤失守、低哑压喘再难稳住',
+                    '苏婉青': '本场已连潮两次，丰软身段敏感过载、神经一触即燃，哪怕极轻摩挲也能勾出甜软哭喘与新一轮潮涌',
+                    '徐念薇': '本场已连潮两次，瓷白敏肤与神经门槛骤降，指尖刚擦过便激起剧烈弓颤与压不住的急促抽气',
+                }.get(name, '本场已连潮两次，神经门槛骤降，原本轻柔的触碰便会激起过载战栗与失声潮涌')
+                somatic_lead.append(_chain2)
             else:
-                somatic_lead.append('本场刚经初潮，身躯仍留着羞悸余颤、理智勉强回笼但敏感度已明显抬升')
+                _chain1 = {
+                    '沈知韫': '本场刚经初潮，冷艳眉眼尚留羞悸余颤，理智勉强回笼却拦不住敏锐躯体已被彻底点热',
+                    '苏婉青': '本场刚经初潮，浑身软热潮红未褪、呼吸湿软微颤，敏感度已明显抬升极易再度软倒',
+                    '徐念薇': '本场刚经初潮，冷白耳尾与颧骨烧红未散，黑眸虽强撑清醒但敏感神经已被彻底挑开',
+                }.get(name, '本场刚经初潮，身躯仍留着羞悸余颤、理智勉强回笼但敏感度已明显抬升')
+                somatic_lead.append(_chain1)
+        tot_org_sc = _safe_int((intl.get('total_orgasms') or {}).get(name), 0)
+        if relevant and scene_on and tot_org_sc >= 5:
+            if tot_org_sc >= 25:
+                _tot_org_cue = {
+                    '沈知韫': '【易潮体质刻印】身体早已在无数次绝顶里彻底记住你的掌控节拍，私下稍一贴近撩拨便比从前更快泛潮发软、极易被推入连潮失守',
+                    '苏婉青': '【易潮体质刻印】丰沛身段已被连番绝顶彻底调教成一触即潮的敏感体质，气息交缠间腿心便自然濡湿迎合、极易溃堤',
+                    '徐念薇': '【易潮体质刻印】冷白躯壳早已把一次次失守绝顶刻进神经深处，理智越想清醒抗拒、身下越快违背意志泛潮轻颤',
+                }.get(name, '【易潮体质刻印】躯体已在多次绝顶中养成极敏易潮惯性，轻挑便迅速泛水并更易连潮失守')
+                somatic_bg.append((3, _tot_org_cue))
+            elif tot_org_sc >= 12:
+                somatic_bg.append((2, '【易潮体质刻印】多次绝顶记忆已深刻改写躯体敏感阈值，亲密挑逗下比初期更诚实、更快泛湿并迅速聚拢高潮感'))
+            else:
+                somatic_bg.append((1, '躯体已记住此前在你掌下失守绝顶的滋味，再度贴近深触时更易泛出潮意与熟悉颤栗'))
         if in_room_here and synced_ag_sc > 0:
             somatic_lead.append('方才与你同步共赴绝顶，身心仍沉浸在罕见的失神共鸣与滚烫依恋余韵里')
 
@@ -2833,10 +2938,25 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
             }.get(name, '神色隐有紧绷试探，心底暗藏惊悸')
             flags.append('只知道周期有变化，尚未确认原因，不推断结果；' + _preg_obs_flavor)
         prefix = f'【远程监控对象态势】{name}' if remote else f'{name}当下心理与边界'
+        # 后期重度场景去重：已挂双面锁时剪除 core_parts 中与之高度重复的 Q4 尾句，释放注意力焦点
+        if not remote and (dep >= 60 or shame <= 25) and _HIGH_DEPRAVITY_DUAL_MASK_LOCKS.get(name) in flags:
+            core_parts = [
+                (cp.split('——')[0] if (cp.startswith('母子高墙已碎为滚烫的病态母性独占') and '——' in cp) else cp)
+                for cp in core_parts
+            ]
         core_txt = '；'.join(core_parts)
         all_flags = list(dict.fromkeys(somatic_lead + flags))
+        # 高密度后期场焦点分层：把前 3 条最高优先级生理焦点前置标示，降低大模型“26 条机械打卡”稀释效应
+        if (not remote) and scene_on and len(somatic_lead) >= 4 and len(all_flags) >= 8:
+            _lead_top = all_flags[:3]
+            _lead_rest = all_flags[3:]
+            all_flags = ['【本拍生理焦点】' + '；'.join(_lead_top)] + _lead_rest
         if len(room_now) >= 3 and len(all_flags) > 5:
-            _PINNED_FLAG_KEYS = ('此刻真实穿着', '早孕', '周期有变化', '身体留痕', '身份已经揭穿', '低好感沉沦锁')
+            _PINNED_FLAG_KEYS = (
+                '本拍生理焦点', '此刻真实穿着', '早孕', '周期有变化', '身体留痕',
+                '身份已经揭穿', '低好感沉沦锁', '寸止临界', '双人同频',
+                '逼近高潮', '本场已连潮', '阴唇', '淫水', '干涩', '绝顶余韵', '易潮体质',
+            )
             pinned_fl = []
             opt_fl = []
             for fl in all_flags:
@@ -4629,10 +4749,19 @@ def _build_intimate_lens_cue(
     except Exception:
         outfit_blob = str(att_row.get('outfit') or '')
 
+    _DRY_SKIP_S12_IDS = {'su_i1_thigh_wet', 'shen_i2_strip_stocking', 'shen_i2_hair_neck', 'su_i2_wet_labia'}
+    _DRY_CORE_REPLACE_IDS = {
+        'shen_i3_core_entry', 'shen_i3_finger_core',
+        'su_i3_core_entry', 'su_i3_finger_flood',
+        'wei_i3_tight_entry',
+        'shen_i4_thrust_hip', 'su_i4_wet_sound',
+    }
     stage_pool = list(_INTIMATE_MICRO_LENSES[focus_h][stage_key])
     compat = []
     for item in stage_pool:
         if item.get('require_release') and not want_release_now:
+            continue
+        if wet_val < 25 and stage_key in ('S1', 'S2') and item.get('id') in _DRY_SKIP_S12_IDS:
             continue
         if att_state == 'nude' and item.get('forbid_nude'):
             continue
@@ -4648,6 +4777,7 @@ def _build_intimate_lens_cue(
             item for item in stage_pool
             if (not item.get('require_release') or want_release_now)
             and not (att_state == 'nude' and item.get('forbid_nude'))
+            and not (wet_val < 25 and stage_key in ('S1', 'S2') and item.get('id') in _DRY_SKIP_S12_IDS)
         ] or [item for item in stage_pool if not item.get('require_release')] or stage_pool
 
     recent_blob = '\n'.join(
@@ -4664,12 +4794,31 @@ def _build_intimate_lens_cue(
     min_c = min(counts.values())
     fresh = [item for item in compat if counts[item['id']] == min_c]
     picked = fresh[(day_now * 5 + scene_turns) % len(fresh)]
+    picked_cue = picked['cue']
+    # 干涩守卫：当生理湿润 < 25 且命中下身湿热/进入镜头（S3/S4）时切换为干涩磨合文案（不误伤口/足交）
+    dry_replaced = bool(wet_val < 25 and picked.get('id') in _DRY_CORE_REPLACE_IDS)
+    if dry_replaced:
+        _dry_s3_map = {
+            '沈知韫': '褪开束缚贴近腿心，她熟龄嫩红穴口此刻尚显干涩紧致、未及彻底泛水；指腹或紫红龟头抵上磨蹭时阻力清晰可见，须放慢力道耐性揉按敏处逗弄，逼出第一缕温热潮意（严禁凭空写泛滥淫水或黏腻水声）',
+            '苏婉青': '分开丰软腿根贴上紧致穴口，她身下此刻尚显干涩未润、几乎难容直入；指腹或龟头浅浅抵磨时她吃痛蹙眉轻缩，须先温柔揉挑敏感边缘哄出第一缕湿润水光（严禁凭空写泛滥淫水或咕啾水声）',
+            '徐念薇': '掰开瓷白修长双腿抵上极窄穴口，嫩肉此刻尚显干涩紧绷、寸步难行；稍一压入便带出清晰阻力与她痛蹙眉梢的清醒紧缩，须先放缓节奏细碎挑逗磨出微潮（严禁凭空写泛滥淫水或黏腻水声）',
+        }
+        picked_cue = _dry_s3_map.get(
+            focus_h,
+            '穴口此刻尚显干涩紧致、阻力明显，须放慢力道在边缘耐性磨蹭挑逗逼出初潮（严禁凭空写泛滥淫水或泥泞水声）',
+        )
     avoid_note = '（避开近幕已写切面，换新解剖与物理角度）' if recent_blob and any(v >= 2 for k, v in counts.items() if k != picked['id']) else ''
     vis_tag = 'narration/action' if is_single else '[N]/[A]'
     dlg_tag = 'dialogue' if is_single else '[D:]'
+    if dry_replaced:
+        _lens_tail = f"{vis_tag}直白写透干涩阻力、紧致受力形变与微疼微颤，{dlg_tag}守住{focus_h}当下压抑失控骨相{avoid_note}。"
+    elif wet_val < 25:
+        _lens_tail = f"{vis_tag}直白写透部位形态、受力形变与色差，{dlg_tag}守住{focus_h}当下压抑失控骨相{avoid_note}。"
+    else:
+        _lens_tail = f"{vis_tag}直白写透部位形态、受力形变、色差与水声，{dlg_tag}守住{focus_h}当下压抑失控骨相{avoid_note}。"
     return (
-        f"【亲密微距镜头·{focus_h}·{stage_label}】{picked['cue']}；"
-        f"{vis_tag}直白写透部位形态、受力形变、色差与水声，{dlg_tag}守住{focus_h}当下压抑失控骨相{avoid_note}。"
+        f"【亲密微距镜头·{focus_h}·{stage_label}】{picked_cue}；"
+        + _lens_tail
     )
 
 

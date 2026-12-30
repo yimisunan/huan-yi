@@ -3940,7 +3940,7 @@ def normalize_state(raw):
                 continue
             kept_ft = list(dict.fromkeys(
                 str(x).strip() for x in vals
-                if isinstance(x, str) and str(x).strip() in ('内射', 'C_深度', 'C_重度')
+                if isinstance(x, str) and str(x).strip() in ('首次绝顶', '内射', 'C_深度', 'C_重度')
             ))
             if kept_ft:
                 clean_just_ft[name] = kept_ft

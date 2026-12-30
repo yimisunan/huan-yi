@@ -5265,6 +5265,7 @@ def _compute_orgasm_mult(
     session_orgasms=0,
     breakthrough=False,
     wetness=0,
+    pre_wetness=None,
     edge_release=False,
     heroine_stamina=100,
     host_endure_level=0,
@@ -5299,6 +5300,9 @@ def _compute_orgasm_mult(
     s_org = max(0, int(session_orgasms or 0))
     multi_orgasm_bonus = 0.20 if s_org >= 2 else (0.12 if s_org >= 1 else 0.0)
     wetness_bonus = 0.12 if wet_clamped >= 85 else (0.06 if wet_clamped >= 60 else 0.0)
+    explicit_core_hit = bool(body_acts and 'core' in char_acts)
+    dry_check_wet = wet_clamped if pre_wetness is None else min(100, max(0, int(pre_wetness or 0)))
+    dry_core_penalty = -0.12 if (explicit_core_hit and dry_check_wet < 25) else 0.0
     sig_zone_om = save_store.HEROINE_SIGNATURE_ZONES.get(char_name)
     h_prof_om = HEROINE_PHYS_PROFILE.get(char_name) or {}
     sig_hit_om = bool(sig_zone_om and sig_zone_om in zone_candidates)
@@ -5320,7 +5324,7 @@ def _compute_orgasm_mult(
     raw_mult = (
         0.6 + 0.4 * (des_clamped / 100.0) + 0.3 * (dep_clamped / 100.0)
         + charm_info['orgasm_mult_bonus'] + dev_bonus + edge_bonus + vigor_penalty + vigor_mastery_bonus + control_dom_bonus + creampie_bonus
-        + acute_shame_bonus + multi_orgasm_bonus + wetness_bonus + sig_orgasm_bonus
+        + acute_shame_bonus + multi_orgasm_bonus + wetness_bonus + dry_core_penalty + sig_orgasm_bonus
         + wet_sig_bonus + high_wet_core_bonus + edge_release_bonus + breakthrough_bonus + luteal_chest_bonus + keepsake_use_bonus
     )
     clamped = max(0.45, min(mult_cap, raw_mult))
@@ -5335,6 +5339,7 @@ def _compute_orgasm_mult(
         'acute_shame_bonus': acute_shame_bonus,
         'multi_orgasm_bonus': multi_orgasm_bonus,
         'wetness_bonus': wetness_bonus,
+        'dry_core_penalty': dry_core_penalty,
         'sig_orgasm_bonus': sig_orgasm_bonus,
         'wet_sig_bonus': wet_sig_bonus,
         'high_wet_core_bonus': high_wet_core_bonus,
@@ -5378,7 +5383,7 @@ def process_desire_stamina_system(
     acute_shame_map=None,
     afterglow_map=None,
     session_orgasms_map=None,
-    wetness_map=None, slow_targets=(), restart_targets=None,
+    wetness_map=None, pre_wetness_map=None, slow_targets=(), restart_targets=None,
     physiology_map=None,
     withdrawal_chars=None,
     prev_climax_held=None,
@@ -5847,6 +5852,11 @@ def process_desire_stamina_system(
                 (max(-100, int(_raw_ctrl_ds) - 25) if privacy in ('open_public', 'semi_open') else int(_raw_ctrl_ds))
                 if _raw_ctrl_ds is not None else 0
             )
+            _pre_wet_ds = (
+                int(pre_wetness_map[char_name])
+                if (isinstance(pre_wetness_map, dict) and char_name in pre_wetness_map and pre_wetness_map[char_name] is not None)
+                else None
+            )
             org_mult, org_det = _compute_orgasm_mult(
                 eff_des,
                 cur_dep,
@@ -5863,6 +5873,7 @@ def process_desire_stamina_system(
                 session_orgasms=prev_sorg,
                 breakthrough=bt_active,
                 wetness=cur_wet_ds,
+                pre_wetness=_pre_wet_ds,
                 edge_release=is_edge_rel_now,
                 heroine_stamina=cur_sta,
                 host_endure_level=host_endure_level,
@@ -5893,6 +5904,9 @@ def process_desire_stamina_system(
                     org_mult = next_sl_m
                     _append_calc_note(calc_notes_out, 'ds', char_name, f'{char_name} 深渊鎏金支配神匣锁定：高潮倍率 +{next_sl_m - prev_sl_m:.2f}', 'positive')
             mod_org_add = int(round(raw_org_add * org_mult))
+            if org_det.get('dry_core_penalty', 0) < 0:
+                _dry_disp_w = cur_wet_ds if _pre_wet_ds is None else _pre_wet_ds
+                _append_calc_note(calc_notes_out, 'ds', char_name, f'{char_name} 尚处干涩未润({_dry_disp_w}%)强推核心：摩擦阻滞，高潮倍率 -0.12（宜先轻挑润泽）', 'warn')
             if org_det.get('luteal_chest_bonus', 0) > 0:
                 _append_calc_note(calc_notes_out, 'ds', char_name, f'{char_name} 黄体敏倦期胸乳胀敏：高潮倍率 +{org_det["luteal_chest_bonus"]:.2f}', 'positive')
             if org_det.get('control_dom_bonus', 0) > 0:
@@ -6366,6 +6380,17 @@ def relation_options(name, profile, *, affection, shame, depravity, passive, ene
                 offer('desire_warm_probe', '借热轻探 · 拉近半步', _warm_probe_pub)
             elif _hdes_ro_pub >= 40:
                 offer('host_desire_press', '压欲近逼 · 试探分寸', '压下腹底升腾的燥意从容逼近半步，借近在咫尺的呼吸与停顿试探她此刻会躲还是会软')
+        _pub_wet_ro = int((intimate.get('wetness') or {}).get(name, 0) or 0)
+        if (_pub_wet_ro >= 75 and not intimate.get('scene_active')
+                and privacy in ('open_public', 'semi_open', 'thin_wall', 'under_cover')
+                and not conflict and not pending and not restrained and not heavy_drunk and not ending
+                and energy >= 35 and host_energy > 0 and not (shame >= 90 and depravity < 10)):
+            _pub_wet_act = {
+                '沈知韫': '趁旁人视线错开贴近半寸压低嗓音，故意提醒她裙下步态发紧，试探这位端庄沈董藏不住的湿热破绽',
+                '苏婉青': '趁着外人没留意凑近她发烫耳侧，轻声逗问大嫂坐姿怎么忽然并得这么紧，看她心虚泛红失措',
+                '徐念薇': '不动声色靠前半寸压低语调，直白提醒她耳根烧红、步子发虚，试探她还能端住几分清冷无事',
+            }.get(name, '趁旁人视线错开贴近半寸压低嗓音，试探她端庄衣裙下藏不住的湿热破绽')
+            offer('public_wet_probe', '暗处贴近 · 试探湿热', _pub_wet_act)
     elif restrained:
         hint = '情绪尚未平复，给她留点时间'
         offer('pause', '放慢一点', '提议缓一缓，让她决定什么时候再说')
@@ -6617,6 +6642,21 @@ def relation_options(name, profile, *, affection, shame, depravity, passive, ene
                 offer('edge_release_push', '顺势放行 · 破堤', '不再刻意吊着她，收紧节奏顺势将她彻底推过临界边缘')
             if int(orgasm or 0) >= 75 and int(host.get('climax', 0) or 0) >= 75 and not host.get('refractory'):
                 offer('sync_climax_push', '同频冲刺 · 共赴', '扣紧她的腰身贴近喘息，配合彼此濒临失守的频率一起推向顶峰')
+            _cur_wet_ic_ro = int((intimate.get('wetness') or {}).get(name, 0) or 0)
+            if _cur_wet_ic_ro < 25:
+                _moisten_act = {
+                    '沈知韫': '不急着贸然硬推深处，放慢手势贴着她冷白后颈、耳侧与敏处耐心细碎揉挑，等这位端庄生母身下先泛起温热潮意',
+                    '苏婉青': '压住急切念头改用温热唇指细密摩挲她锁骨、饱满胸乳与腿根边缘，耐着性子先把她哄软润湿',
+                    '徐念薇': '收住强硬力道改用指腹轻扣她偏凉细腕与敏感耳垂，慢条斯理挑逗直到瓷白躯壳泛红渗出潮意',
+                }.get(name, '不急着硬推深处，先贴合敏感边缘耐性轻挑慢磨，等她身下自然泛出温热湿滑潮意')
+                offer('foreplay_moisten', '轻挑润泽 · 慢热前戏', _moisten_act)
+            elif _cur_wet_ic_ro >= 80:
+                _wet_tease_act = {
+                    '沈知韫': '故意放慢动作借着湿透滑腻的腿心轻压拨弄，让清晰的黏腻水声在静谧房里响开，贴耳低声戳破她嘴硬端庄却早已湿透的反差',
+                    '苏婉青': '指腹贴着她泛滥湿滑的腿心慢磨搅动带出咕啾水声，贴近发烫耳畔低声逗问她身上怎么湿成这样，看她羞怯哭喘软倒',
+                    '徐念薇': '偏要放缓节奏把她腿心泛滥的滚烫湿滑与细密水声晾在清醒目光下，逼视她红透的眼尾戳破瓷白外壳下的彻底失守',
+                }.get(name, '故意放慢揉压带出清晰黏腻水声，贴耳低声戳破她嘴硬却早已彻底湿透的羞耻反差')
+                offer('wet_sound_tease', '指尖探湿 · 点破水声', _wet_tease_act)
             if hormone_phase == '排卵高欲期':
                 offer('fertile_risk_push', '趁排卵期深推', '贴近她滚烫耳侧低语点破此刻正是她最敏感危险的时段，故意试探她敢不敢毫无阻隔地承接到底')
             elif hormone_phase == '温养休整期':
@@ -10706,6 +10746,8 @@ def apply_story_events(events, task_issue, memory_round, *, business_leverage=Fa
     auto_climax = set()
     held_climax_out = set()
     charm_bt_hit = set()
+    first_climax_recorded = {}
+    pre_wetness_ev = dict(intl_now.get('wetness') or {}) if isinstance(intl_now, dict) else {}
     acute_shame_ev = intl_now.get('acute_shame') if isinstance(intl_now.get('acute_shame'), dict) else {}
     afterglow_ev = intl_now.get('afterglow_window') if isinstance(intl_now.get('afterglow_window'), dict) else {}
     session_orgasms_ev = intl_now.get('session_orgasms') if isinstance(intl_now.get('session_orgasms'), dict) else {}
@@ -10738,7 +10780,7 @@ def apply_story_events(events, task_issue, memory_round, *, business_leverage=Fa
             acute_shame_map=acute_shame_ev,
             afterglow_map=afterglow_ev,
             session_orgasms_map=session_orgasms_ev,
-            wetness_map=wetness_ev, slow_targets=slow_targets, restart_targets=restart_targets,
+            wetness_map=wetness_ev, pre_wetness_map=pre_wetness_ev, slow_targets=slow_targets, restart_targets=restart_targets,
             physiology_map=eff_phys_map,
             withdrawal_chars=withdrawal_active_chars,
             prev_climax_held=prev_held_ev,
@@ -10756,10 +10798,20 @@ def apply_story_events(events, task_issue, memory_round, *, business_leverage=Fa
         climax_tag = _event_tag('DS_17')
         dep09_tag_ac = _event_tag('DEPRAVITY_09')
         auto_dep09_ev = {}
+        prev_tot_org_map = (intl_now.get('total_orgasms') or {}) if isinstance(intl_now, dict) else {}
         for who in auto_climax:
             dlist = norm_events['ds_events'].setdefault(who, [])
             if climax_tag not in dlist:
                 dlist.append(climax_tag)
+            if who in save_store.HEROINES:
+                ft_who = state.setdefault('mechanics', save_store.default_mechanics()).setdefault('first_triggers', {}).setdefault(who, [])
+                if '首次绝顶' not in ft_who and int(prev_tot_org_map.get(who, 0) or 0) == 0:
+                    ft_who.append('首次绝顶')
+                    first_climax_recorded[who] = True
+                    just_first_out.setdefault(who, [])
+                    if '首次绝顶' not in just_first_out[who]:
+                        just_first_out[who].append('首次绝顶')
+                    mech_notes.append(f'{who}:生涯首次绝顶失守触发余震刻印')
             if (
                 intimate_active_now or eff_privacy != 'open_public'
                 or bool(shame.get(who)) or bool((body_acts or {}).get(who))
@@ -10924,7 +10976,7 @@ def apply_story_events(events, task_issue, memory_round, *, business_leverage=Fa
         new_just_first = prev_just_first
     just_first_changed = (new_just_first != prev_just_first)
 
-    if panels or unlock_out.get('su_affection_85_unlocked') or dep_caps_out or mast_changed or shame19_used_out or just_dep_changed or just_first_changed:
+    if panels or unlock_out.get('su_affection_85_unlocked') or dep_caps_out or mast_changed or shame19_used_out or just_dep_changed or just_first_changed or first_climax_recorded:
         st2, ly2, _ = save_store.load_bundle(BASE_DIR)
         for p_who, p_vals in panels.items():
             if p_who not in st2.get('panels', {}) or not isinstance(p_vals, dict):
@@ -10946,6 +10998,11 @@ def apply_story_events(events, task_issue, memory_round, *, business_leverage=Fa
             st2['mechanics']['just_unlocked_depravity_caps'] = new_just_dep
         if just_first_changed:
             st2['mechanics']['just_first_triggered'] = new_just_first
+        if first_climax_recorded:
+            for _fc_who in first_climax_recorded:
+                _st2_ft = st2['mechanics'].setdefault('first_triggers', {}).setdefault(_fc_who, [])
+                if '首次绝顶' not in _st2_ft:
+                    _st2_ft.append('首次绝顶')
         if mast_changed:
             st2['mechanics']['masturbation_trace'] = new_mast
         if shame19_used_out:

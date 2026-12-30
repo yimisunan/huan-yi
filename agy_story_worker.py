@@ -2050,6 +2050,7 @@ def run_voice_director_pass(
     depravity_tiers: dict | None = None,
     shame_tiers: dict | None = None,
     orgasm_tiers: dict | None = None,
+    wetness_tiers: dict | None = None,
     creampie_tiers: dict | None = None,
     body_dev_tiers: dict | None = None,
     stamina_tiers: dict | None = None,
@@ -2095,6 +2096,7 @@ def run_voice_director_pass(
         depravity_tiers=depravity_tiers,
         shame_tiers=shame_tiers,
         orgasm_tiers=orgasm_tiers,
+        wetness_tiers=wetness_tiers,
         creampie_tiers=creampie_tiers,
         body_dev_tiers=body_dev_tiers,
         stamina_tiers=stamina_tiers,
@@ -3151,6 +3153,7 @@ class AgyStoryWorker:
                                 depravity_tiers=v_ctx_stream.get('depravity_tiers') if isinstance(v_ctx_stream.get('depravity_tiers'), dict) else None,
                                 shame_tiers=v_ctx_stream.get('shame_tiers') if isinstance(v_ctx_stream.get('shame_tiers'), dict) else None,
                                 orgasm_tiers=v_ctx_stream.get('orgasm_tiers') if isinstance(v_ctx_stream.get('orgasm_tiers'), dict) else None,
+                                wetness_tiers=v_ctx_stream.get('wetness_tiers') if isinstance(v_ctx_stream.get('wetness_tiers'), dict) else None,
                                 creampie_tiers=v_ctx_stream.get('creampie_tiers') if isinstance(v_ctx_stream.get('creampie_tiers'), dict) else None,
                                 body_dev_tiers=v_ctx_stream.get('body_dev_tiers') if isinstance(v_ctx_stream.get('body_dev_tiers'), dict) else None,
                                 stamina_tiers=v_ctx_stream.get('stamina_tiers') if isinstance(v_ctx_stream.get('stamina_tiers'), dict) else None,
@@ -3287,6 +3290,7 @@ class AgyStoryWorker:
                             depravity_tiers=v_ctx_cl.get('depravity_tiers') if isinstance(v_ctx_cl.get('depravity_tiers'), dict) else None,
                             shame_tiers=v_ctx_cl.get('shame_tiers') if isinstance(v_ctx_cl.get('shame_tiers'), dict) else None,
                             orgasm_tiers=v_ctx_cl.get('orgasm_tiers') if isinstance(v_ctx_cl.get('orgasm_tiers'), dict) else None,
+                            wetness_tiers=v_ctx_cl.get('wetness_tiers') if isinstance(v_ctx_cl.get('wetness_tiers'), dict) else None,
                             creampie_tiers=v_ctx_cl.get('creampie_tiers') if isinstance(v_ctx_cl.get('creampie_tiers'), dict) else None,
                             body_dev_tiers=v_ctx_cl.get('body_dev_tiers') if isinstance(v_ctx_cl.get('body_dev_tiers'), dict) else None,
                             stamina_tiers=v_ctx_cl.get('stamina_tiers') if isinstance(v_ctx_cl.get('stamina_tiers'), dict) else None,
@@ -3316,6 +3320,7 @@ class AgyStoryWorker:
                                     depravity_tiers=v_ctx_cl.get('depravity_tiers') if isinstance(v_ctx_cl.get('depravity_tiers'), dict) else None,
                                     shame_tiers=v_ctx_cl.get('shame_tiers') if isinstance(v_ctx_cl.get('shame_tiers'), dict) else None,
                                     orgasm_tiers=v_ctx_cl.get('orgasm_tiers') if isinstance(v_ctx_cl.get('orgasm_tiers'), dict) else None,
+                                    wetness_tiers=v_ctx_cl.get('wetness_tiers') if isinstance(v_ctx_cl.get('wetness_tiers'), dict) else None,
                                     creampie_tiers=v_ctx_cl.get('creampie_tiers') if isinstance(v_ctx_cl.get('creampie_tiers'), dict) else None,
                                     body_dev_tiers=v_ctx_cl.get('body_dev_tiers') if isinstance(v_ctx_cl.get('body_dev_tiers'), dict) else None,
                                     stamina_tiers=v_ctx_cl.get('stamina_tiers') if isinstance(v_ctx_cl.get('stamina_tiers'), dict) else None,
@@ -3417,6 +3422,7 @@ class AgyStoryWorker:
             vd_depravity_tiers = v_ctx.get('depravity_tiers') if isinstance(v_ctx.get('depravity_tiers'), dict) else None
             vd_shame_tiers = v_ctx.get('shame_tiers') if isinstance(v_ctx.get('shame_tiers'), dict) else None
             vd_orgasm_tiers = v_ctx.get('orgasm_tiers') if isinstance(v_ctx.get('orgasm_tiers'), dict) else None
+            vd_wetness_tiers = v_ctx.get('wetness_tiers') if isinstance(v_ctx.get('wetness_tiers'), dict) else None
             vd_creampie_tiers = v_ctx.get('creampie_tiers') if isinstance(v_ctx.get('creampie_tiers'), dict) else None
             vd_body_dev_tiers = v_ctx.get('body_dev_tiers') if isinstance(v_ctx.get('body_dev_tiers'), dict) else None
             vd_stamina_tiers = v_ctx.get('stamina_tiers') if isinstance(v_ctx.get('stamina_tiers'), dict) else None
@@ -3445,6 +3451,7 @@ class AgyStoryWorker:
                     depravity_tiers=vd_depravity_tiers,
                     shame_tiers=vd_shame_tiers,
                     orgasm_tiers=vd_orgasm_tiers,
+                    wetness_tiers=vd_wetness_tiers,
                     creampie_tiers=vd_creampie_tiers,
                     body_dev_tiers=vd_body_dev_tiers,
                     stamina_tiers=vd_stamina_tiers,
@@ -3497,6 +3504,7 @@ class AgyStoryWorker:
                         depravity_tiers=vd_depravity_tiers,
                         shame_tiers=vd_shame_tiers,
                         orgasm_tiers=vd_orgasm_tiers,
+                        wetness_tiers=vd_wetness_tiers,
                         creampie_tiers=vd_creampie_tiers,
                         body_dev_tiers=vd_body_dev_tiers,
                         stamina_tiers=vd_stamina_tiers,

@@ -3909,13 +3909,17 @@ def material_delivery_v2(story, key, job, chat_id, participant_id, options=None)
         if _raw_data_v2:
             _parsed_data_v2 = json.loads(_raw_data_v2)
             if isinstance(_parsed_data_v2, dict) and isinstance(_parsed_data_v2.get('last_settlement'), dict):
+                _raw_ls_v2 = _parsed_data_v2['last_settlement']
                 _ls_chgs = [
                     {'target': c.get('target'), 'attribute': c.get('attribute'),
                      'before': c.get('before'), 'after': c.get('after'), 'delta': c.get('delta')}
-                    for c in (_parsed_data_v2['last_settlement'].get('changes') or ())
-                    if isinstance(c, dict) and c.get('attribute') == '欲望'
+                    for c in (_raw_ls_v2.get('changes') or ())
+                    if isinstance(c, dict)
                     and c.get('target') in save_store.HEROINES
-                    and int(c.get('delta') or 0) > 0
+                    and (
+                        (c.get('attribute') == '欲望' and int(c.get('delta') or 0) > 0)
+                        or (c.get('attribute') in ('湿润', '高潮') and int(c.get('delta') or 0) != 0)
+                    )
                 ]
                 if _ls_chgs:
                     _last_st_v2 = {'changes': _ls_chgs}
@@ -4113,6 +4117,41 @@ def material_delivery_v2(story, key, job, chat_id, participant_id, options=None)
             pending_corr = load_persona_correction(story.root, save_epoch=cur_epoch)
             if isinstance(pending_corr, dict) and pending_corr.get('hint'):
                 persona_correction = str(pending_corr['hint'])
+    is_cluster_seal_mat = bool((isinstance(job, dict) and job.get('cluster_seal')) or context.get('cluster_seal'))
+    beat_mult_mat = max(1, int((job or {}).get('cluster_beat_count') or context.get('cluster_beat_count') or 1)) if is_cluster_seal_mat else 1
+    is_move_op_mat = isinstance(req_op_v2, dict) and req_op_v2.get('code') == 'move_player'
+
+    stage1_state = effective_state
+    stage1_panels_vd = bundle_state.get('panels') or effective_state.get('panels')
+    _shadow_beat_cnt = 0
+    if not is_cluster_seal_mat and not is_move_op_mat:
+        try:
+            import scene_cluster as scluster
+            _ep_sh = (job or {}).get('save_epoch') if isinstance(job, dict) else None
+            if not _ep_sh and hasattr(story, '_save_epoch'):
+                _ep_sh = story._save_epoch()
+            _cl_sh = scluster.load_cluster(story.root, save_epoch=_ep_sh) if _ep_sh else None
+            _cl_loc_ok = (not _cl_sh.get('location') or str(_cl_sh.get('location')) == str(eff_loc_v2)) if isinstance(_cl_sh, dict) else False
+            if _cl_sh and _cl_sh.get('beats') and _cl_loc_ok:
+                _sh_phys = scluster.compute_shadow_physiology(bundle_state, _cl_sh)
+                if _sh_phys:
+                    _shadow_beat_cnt = len(_cl_sh.get('beats') or ())
+                    stage1_state = scluster.apply_shadow_physiology_to_state(effective_state, _sh_phys)
+                    stage1_state.pop('last_settlement', None)
+                    _sh_bundle = scluster.apply_shadow_physiology_to_state(bundle_state, _sh_phys)
+                    if isinstance(_sh_bundle, dict) and _sh_bundle.get('panels'):
+                        stage1_panels_vd = _sh_bundle['panels']
+        except Exception:
+            stage1_state = effective_state
+            stage1_panels_vd = bundle_state.get('panels') or effective_state.get('panels')
+            _shadow_beat_cnt = 0
+    if stopped and stage1_state is not effective_state:
+        _st1_intl_stop = copy.deepcopy(stage1_state.get('intimate') or {})
+        _st1_intl_stop['scene_active'] = False
+        _st1_intl_stop['climax_held_targets'] = []
+        stage1_state = {**stage1_state, 'contact_stopped': True, 'intimate': _st1_intl_stop}
+
+    stage1_intl_active = (not stopped) and bool((stage1_state.get('intimate') or {}).get('scene_active'))
     voice_prof = vd.read_active_voice_profile(story.root)
     voice_director_active = False
     try:
@@ -4122,7 +4161,7 @@ def material_delivery_v2(story, key, job, chat_id, participant_id, options=None)
         vd_mode = str(vd_ch.get('mode') or 'off')
         if vd_ch.get('ready') and (
             vd_mode == 'always'
-            or (vd_mode == 'smart' and (voice_prof['tier'] == 'drama' or bool((effective_state.get('intimate') or {}).get('scene_active'))))
+            or (vd_mode == 'smart' and (voice_prof['tier'] == 'drama' or stage1_intl_active))
         ):
             voice_director_active = True
     except Exception:
@@ -4131,7 +4170,7 @@ def material_delivery_v2(story, key, job, chat_id, participant_id, options=None)
 
     session_delta = {}
     user_delta = sc.build_user_delta(
-        story.root, effective_state, projection, history, new_history_only,
+        story.root, stage1_state, projection, history, new_history_only,
         text_input, packet_data.get('selection'), context.get('command'),
         (packet_data.get('operation') or {}).get('input_evidence'),
         packet_data.get('cost_preview'), runtime, memory_text,
@@ -4174,9 +4213,6 @@ def material_delivery_v2(story, key, job, chat_id, participant_id, options=None)
     total_bytes = len(zone0_global.encode('utf-8')) + len(zone1_scene.encode('utf-8')) + len(user_delta.encode('utf-8'))
     if total_bytes > 2 * 1024 * 1024:
         raise rr.RoundError('资料直送超过2MiB，停止生成，不截断正文')
-
-    is_cluster_seal_mat = bool((isinstance(job, dict) and job.get('cluster_seal')) or context.get('cluster_seal'))
-    beat_mult_mat = max(1, int((job or {}).get('cluster_beat_count') or context.get('cluster_beat_count') or 1)) if is_cluster_seal_mat else 1
 
     settlement_spec = None
     effective_state.pop('last_settlement', None)
@@ -4283,8 +4319,8 @@ def material_delivery_v2(story, key, job, chat_id, participant_id, options=None)
         *(mem_view.get('selected_fingerprints') or ()),
     ]))[-256:]
     intl_mat = effective_state.get('intimate') if isinstance(effective_state.get('intimate'), dict) else {}
-    intl_active_mat = bool(intl_mat.get('scene_active'))
-    intl_beats_mat = int(intl_mat.get('session_beats') or 0) if intl_active_mat else 0
+    intl_active_mat = stage1_intl_active
+    intl_beats_mat = (int(intl_mat.get('session_beats') or 0) + _shadow_beat_cnt) if intl_active_mat else 0
     intl_level_mat = 0
     if intl_active_mat:
         intl_level_mat = 2 if intl_beats_mat >= 2 else 1
@@ -4405,10 +4441,17 @@ def material_delivery_v2(story, key, job, chat_id, participant_id, options=None)
                 intimate_active=intl_active_mat,
             ),
             'orgasm_tiers': vd.build_heroine_orgasm_voice_tiers(
-                bundle_state.get('panels') or effective_state.get('panels'),
-                effective_state.get('intimate'),
+                stage1_panels_vd,
+                stage1_state.get('intimate') or effective_state.get('intimate'),
                 cast,
-                intimate_active=intl_active_mat,
+                intimate_active=stage1_intl_active,
+            ),
+            'wetness_tiers': vd.build_heroine_wetness_voice_tiers(
+                stage1_panels_vd,
+                stage1_state.get('intimate') or effective_state.get('intimate'),
+                cast,
+                privacy=str((stage1_state.get('intimate') or effective_state.get('intimate') or {}).get('privacy') or 'open_public'),
+                intimate_active=stage1_intl_active,
             ),
             'creampie_tiers': vd.build_heroine_creampie_voice_tiers(
                 bundle_state.get('panels') or effective_state.get('panels'),
@@ -4425,10 +4468,10 @@ def material_delivery_v2(story, key, job, chat_id, participant_id, options=None)
                 privacy=str((effective_state.get('intimate') or {}).get('privacy') or 'open_public'),
             ),
             'stamina_tiers': vd.build_heroine_stamina_voice_tiers(
-                bundle_state.get('panels') or effective_state.get('panels'),
-                effective_state.get('intimate'),
+                stage1_panels_vd,
+                stage1_state.get('intimate') or effective_state.get('intimate'),
                 cast,
-                intimate_active=intl_active_mat,
+                intimate_active=stage1_intl_active,
             ),
             'control_tiers': vd.build_heroine_control_voice_tiers(
                 bundle_state.get('panels') or effective_state.get('panels'),
