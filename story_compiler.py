@@ -3465,7 +3465,7 @@ def build_zone0_global(root, mode='dual_stream_v2', protagonist_style='natural',
                 '若cost_preview.kind=="action"且tasks.current为空或status=="已完成"，结合task_whitelist_current按task_schema六键续接新任务（value严格大于当前值）；进行中或SYSTEM时resolution.task写""。'
                 '仅当玩家在正文中明确亮牌动用 delta.held_intel 中某条情报时才填 resolution.intel_used；action回合可选填 resolution.director_echo 维护未完线头、暗钟与角色心绪印象(mind_updates)，不编造。'
                 '身体互动与偏好改口均按本幕可见实况逐人核实，署名、计划、否定、旧事、心声与普通照料不能证明触碰；玩家明确叫停或收束立即生效，已发生事实照实保留；主动破锁只报当前一阶并引用她清醒主动的实际行为；听闻不作目击，目击不作共谋；body_acts仅报实际亲密部位；道具收礼、穿用与消耗各自核实，未使用不提交操作。'
-                '可选填 resolution.scene_state（无变化省略或写""）：{"intimate_active":true/false,"privacy":"open_public|semi_open|thin_wall|under_cover|locked_private","sub_location":"<=48字","present_actors":["当前房内实际在场女主"],"npc_arrivals":[],"npc_moves":{},"attire_updates":{},"trace_adds":{},"trace_clears":{},"inter_heroine_deltas":{},"body_acts":{},"host_release":true,"gift_rejected":false,"keepsake_adds":[],"keepsake_updates":[],"shop_adds":[],"unlock_secrets":["SECRET-XNW-PAINTING"],"phone_events":[],"spycam_clues":[]}（所有子键可选；shop_adds 仅当 delta.shop_custom_directive 生效时按定制诉求填写；unlock_secrets 仅当徐念薇在场（工作室或好感≥70）且正文确已揭破蒙布旧画线索时填写；phone_events/spycam_clues 按需据正文实证填写）。'
+                '可选填 resolution.scene_state（无变化省略或写""）：{"intimate_active":true/false,"privacy":"open_public|semi_open|thin_wall|under_cover|locked_private","sub_location":"<=48字","present_actors":["当前房内实际在场女主"],"npc_arrivals":{},"npc_moves":{},"attire_updates":{},"trace_adds":{},"trace_clears":{},"inter_heroine_deltas":{},"body_acts":{},"host_release":true,"gift_rejected":false,"keepsake_adds":[],"keepsake_updates":[],"shop_adds":[],"unlock_secrets":["SECRET-XNW-PAINTING"],"phone_events":[],"spycam_clues":[]}（所有子键可选；shop_adds 仅当 delta.shop_custom_directive 生效时按定制诉求填写；unlock_secrets 仅当徐念薇在场（工作室或好感≥70）且正文确已揭破蒙布旧画线索时填写；phone_events/spycam_clues 按需据正文实证填写）。'
             )
 
         parts = [protocol, codex, global_kb]
@@ -7705,9 +7705,9 @@ def build_settlement_spec(root, state, projection, text, selected, resolved_op, 
             '多档标签判准速查（严禁自造白名单外标签）：'
             'C烈度_轻度(挑逗/近压/亲密A轻触)、C烈度_中度(亲吻/隔衣贴合/轻敏触)、C烈度_深度(褪衣/敏带/口交限C)、C烈度_重度(性交/强破限C)；'
             '高潮_轻度累积(爱抚喘息)、高潮_中度累积(密集快感)、高潮_重度累积(临界未泄)、触发高潮_绝顶清算(仅正文实泄/潮吹才打)；'
-            '刺激_视觉(走光/凝视)、刺激_嗅觉(贴颈/体香)、刺激_听觉(耳语/喘息)、刺激_物理(亲密抚触；礼仪扶人禁)；'
+            '刺激_视觉(走光/凝视动容)、刺激_嗅觉(贴颈/体香动容)、刺激_听觉(耳语/喘息)、刺激_物理(亲密抚触；礼仪扶人禁)；'
             '临界突破_魅力压迫(破欲闸)、临界突破_心理羞辱(破欲闸)；'
-            '外射_体表面部(体外免孕)、心理破冰_暧昧试探(见破冰闸)；验孕只写实际完成的动作，结果和知情人由引擎记录；其余羞耻特殊标签见sys.shame；'
+            '外射_体表面部(体外免孕)、心理破冰_暧昧试探(见破冰闸)；验孕只写实际动作，结果与知情人由引擎记；其余羞耻特殊标签见sys.shame；'
             '消耗_轻微焦虑(心虚防备)、消耗_日常劳作(奔波/失眠)、消耗_剧烈抗拒(剧烈挣扎)；'
             '深度操控_首次/重复：她清醒愿意但害羞迟疑，被引导后顺从，须引她原话；'
             'VIGILANCE（专指徐承邺监控；女主盘问/起疑禁打走mind_updates；外地无外传渠道禁目击/异常行迹）：目击确认(撞见)、异常行迹(向承邺侧露馅)、'

@@ -1118,6 +1118,15 @@ def _one_line_preview(text: str, limit: int = 160) -> str:
     return s[:limit]
 
 
+_STAGE2_REFUSAL_RE = re.compile(
+    r'(?:我无法(?:处理|协助|生成|继续|满足|提供|完成)|(?:我|作为\s*AI|本模型)不能(?:生成|协助|提供|处理|继续)|无法继续执行此请求|'
+    r'违反了?(?:安全|内容|使用)?(?:准则|政策|规范|规定)|根据(?:安全|内容)(?:准则|政策)|拒绝(?:生成|处理|回答)|'
+    r'I\s+(?:cannot|can\'t|am\s+unable\s+to)\s+(?:assist|help|fulfill|generate|process|comply|complete)|'
+    r'safety\s+(?:guidelines|policies|policy)|content\s+policy)',
+    re.I,
+)
+
+
 def _diagnose_json_failure(raw_text: str, cleaned: str) -> str:
     """Build compact diagnostic summary for malformed/truncated Stage 2 JSON."""
     target = cleaned
@@ -1138,7 +1147,22 @@ def _diagnose_json_failure(raw_text: str, cleaned: str) -> str:
     except Exception as exc:
         err_part = str(exc)[:120]
 
-    likely_kind = 'likely_truncated' if (depth > 0 or in_str or not ends_brace) else 'likely_syntax_error'
+    _looks_like_non_json_refusal = bool(
+        _STAGE2_REFUSAL_RE.search(cleaned)
+        and (
+            first_brace == -1
+            or (
+                not cleaned.lstrip().startswith('{')
+                and not re.search(r'"(?:resolution|checks|operation)"\s*:', cleaned)
+            )
+        )
+    )
+    if _looks_like_non_json_refusal:
+        likely_kind = 'likely_refusal'
+    elif depth > 0 or in_str or not ends_brace:
+        likely_kind = 'likely_truncated'
+    else:
+        likely_kind = 'likely_syntax_error'
     tail_prev = _one_line_preview(cleaned[-140:], 140)
     head_prev = _one_line_preview(cleaned[:120], 120)
     parts = [
@@ -1464,8 +1488,10 @@ def _resolve_settlement_max_tokens(
     """Compute safe output token ceiling for standalone settlement APIs (prevents reasoning models from starving JSON)."""
     base = max(1024, int(base_max_tokens or 4096))
     is_reasoning = bool(enable_thinking or _is_reasoning_model_id(model_id))
+    is_refusal_err = 'likely_refusal' in str(last_err or '').lower()
     trunc_or_json_err = bool(
         attempt > 1
+        and not is_refusal_err
         and (_is_truncation_error(last_err) or '合法 json' in str(last_err or '').lower())
     )
     if is_reasoning:
@@ -3577,6 +3603,7 @@ class AgyStoryWorker:
             fg_dec_missing = (_parsed_dec_check is None)
             base_settle_max_tokens = int(settle_cfg.get('max_tokens') or 4096)
             retry_err_history: list[str] = []
+            refusal_hits = 0
 
             for attempt in range(1, 4):
                 if cancel_event.is_set():
@@ -3677,6 +3704,13 @@ class AgyStoryWorker:
                     _log(f'Stage 2 第 {attempt}/3 次调用失败: {last_settle_err}{diag_suffix}')
                     if settle_proto == 'antigravity':
                         self._close_stage2_session()
+                    if '判定=likely_refusal' in last_settle_err:
+                        refusal_hits += 1
+                        _log(f'Stage 2 疑似触发副模型安全拒答（非截断/语法错，累计 {refusal_hits} 次），不盲目扩容 token')
+                        if refusal_hits >= 2:
+                            if not bool(task.get('cluster_seal') or material.get('cluster_seal')):
+                                self.live_meta['dirty'] = True
+                            raise RuntimeError(f'后台结算触发副模型安全拒答（建议切换副模型）：{last_settle_err}{diag_suffix}') from exc
                     if attempt < 3:
                         continue
                     if not bool(task.get('cluster_seal') or material.get('cluster_seal')):

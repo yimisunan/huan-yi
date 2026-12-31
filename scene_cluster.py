@@ -959,11 +959,13 @@ def build_batch_stage2_bundle(cluster: dict) -> dict:
     wager_verdicts: list[dict] = []
     wager_stakes_list: list[dict] = []
     beat_operations: list[dict] = []
+    beat_msg_counts: list[int] = []
 
     for idx, b in enumerate(beats, 1):
         offset = len(merged_messages)
         b_msgs = [copy.deepcopy(m) for m in (b.get('messages') or []) if isinstance(m, dict)]
         merged_messages.extend(b_msgs)
+        beat_msg_counts.append(len(b_msgs))
         inp = str(b.get('input') or '').strip()
         if inp:
             merged_inputs.append(f'第{idx}拍：{inp}')
@@ -1057,6 +1059,7 @@ def build_batch_stage2_bundle(cluster: dict) -> dict:
         'base_audit': last_audit,
         'cluster_batch': {
             'beat_count': len(beats),
+            'beat_msg_counts': beat_msg_counts,
             'beat_ids': [str(b.get('id') or '') for b in beats if b.get('id')],
             'request_ids': [str(b.get('request_id') or '') for b in beats if b.get('request_id')],
             'total_provisional_cost': total_provisional_cost,

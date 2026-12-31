@@ -5615,8 +5615,21 @@ class StoryService:
                         }],
                     },
                 }
+                _trunc_bmc = []
+                if isinstance(orig_cb.get('beat_msg_counts'), list):
+                    _rem_bmc = cut_idx + 1
+                    for _bc_n in orig_cb['beat_msg_counts']:
+                        if not isinstance(_bc_n, int) or _bc_n <= 0 or _rem_bmc <= 0:
+                            break
+                        _take_n = min(_bc_n, _rem_bmc)
+                        _trunc_bmc.append(_take_n)
+                        _rem_bmc -= _take_n
                 if orig_cluster_seal:
-                    trunc_cp['cluster_batch'] = {'beat_count': orig_beat_cnt, 'interrupted_cut': cut_idx + 1}
+                    trunc_cp['cluster_batch'] = {
+                        'beat_count': orig_beat_cnt,
+                        'interrupted_cut': cut_idx + 1,
+                        **({'beat_msg_counts': _trunc_bmc} if _trunc_bmc else {}),
+                    }
                 cp_job = {
                     'request_id': trunc_req_id,
                     'save_epoch': new_epoch,
@@ -5654,7 +5667,11 @@ class StoryService:
                     trunc_body['operation'] = orig_op
                 trunc_seal_meta = {
                     'interrupted_by_player': True,
-                    'cluster_batch': {'interrupted_cut': cut_idx + 1, **({'beat_count': orig_beat_cnt} if orig_cluster_seal else {})},
+                    'cluster_batch': {
+                        'interrupted_cut': cut_idx + 1,
+                        **({'beat_count': orig_beat_cnt} if orig_cluster_seal else {}),
+                        **({'beat_msg_counts': _trunc_bmc} if _trunc_bmc else {}),
+                    },
                     **({
                         'cluster_seal': True,
                         'cluster_beat_count': orig_beat_cnt,

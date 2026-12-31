@@ -5263,11 +5263,11 @@ def _sanitize_settlement_mechanical_noise(settlement, context, files, root, *, r
             cleaned.append(f'resolution.{opt_field}(empty_to_none)')
     if isinstance(res.get('scene_state'), dict):
         ss_obj = res['scene_state']
-        for dkey in ('attire_updates', 'trace_adds', 'trace_clears', 'inter_heroine_deltas', 'body_acts', 'npc_moves'):
+        for dkey in ('attire_updates', 'trace_adds', 'trace_clears', 'inter_heroine_deltas', 'body_acts', 'npc_moves', 'npc_arrivals'):
             if dkey in ss_obj and ss_obj[dkey] in ([], ''):
                 ss_obj[dkey] = {}
                 cleaned.append(f'resolution.scene_state.{dkey}(empty_to_dict)')
-        for lkey in ('present_actors', 'keepsake_adds', 'keepsake_updates', 'shop_adds', 'unlock_secrets'):
+        for lkey in ('present_actors', 'keepsake_adds', 'keepsake_updates', 'shop_adds', 'unlock_secrets', 'phone_events', 'spycam_clues'):
             if lkey in ss_obj and ss_obj[lkey] in ({}, ''):
                 ss_obj[lkey] = []
                 cleaned.append(f'resolution.scene_state.{lkey}(empty_to_list)')
@@ -5296,9 +5296,11 @@ def _sanitize_settlement_mechanical_noise(settlement, context, files, root, *, r
     if isinstance(res.get('sleep'), dict) and res['sleep'].get('start') == '':
         res['sleep']['start'] = None
         cleaned.append('resolution.sleep.start(empty_to_none)')
-    if isinstance(res.get('memory'), dict) and res['memory'].get('chronicle_digest') == '':
-        res['memory']['chronicle_digest'] = None
-        cleaned.append('resolution.memory.chronicle_digest(empty_to_none)')
+    if isinstance(res.get('memory'), dict):
+        for _mk in ('chronicle_digest', 'era_digest'):
+            if res['memory'].get(_mk) == '':
+                res['memory'][_mk] = None
+                cleaned.append(f'resolution.memory.{_mk}(empty_to_none)')
 
     # Normalize resolution.items: drop duplicate consume/archive already handled by operation (or dropped hallucinated op), and rename item_id -> id.
     res_items = res.get('items')
@@ -5489,6 +5491,71 @@ def _sanitize_settlement_mechanical_noise(settlement, context, files, root, *, r
                     active_sensual_mod_targets.add(_bh)
                 if _has_mt_bd or ('remote_vibe' in _bh_mods):
                     active_phys_device_targets.add(_bh)
+            _op_bd = settlement.get('operation')
+            _sub_ops_bd = (
+                [a for a in (_op_bd.get('actions') or ()) if isinstance(a, dict)]
+                if isinstance(_op_bd, dict) and _op_bd.get('code') == 'batch_item_actions'
+                else ([_op_bd] if isinstance(_op_bd, dict) else [])
+            )
+            if _sub_ops_bd:
+                _act_items_bd = {
+                    str(it.get('id') or ''): it
+                    for it in ((bundle_st_bd.get('items') or {}).get('active') or ())
+                    if isinstance(it, dict) and it.get('id')
+                }
+                _room_h_bd = [
+                    h for h in (
+                        ss_bd.get('present_actors')
+                        or (bundle_st_bd.get('intimate') or {}).get('present_actors')
+                        or (bundle_st_bd.get('cast') or ())
+                    )
+                    if h in save_store.HEROINES
+                ]
+                for _sop_bd in _sub_ops_bd:
+                    if _sop_bd.get('code') != 'use_item':
+                        continue
+                    _it_bd = _act_items_bd.get(str(_sop_bd.get('item_id') or '').strip())
+                    if not isinstance(_it_bd, dict):
+                        continue
+                    _eff_bd = str(_it_bd.get('system_effect') or '').strip()
+                    _mod_bd, _ = sp._resolve_item_buff_modifier(_it_bd, effect_str=_eff_bd)
+                    _pb_bd = (
+                        sp.parse_buff_effect_v3(
+                            _eff_bd,
+                            item_category=str(_it_bd.get('category') or ''),
+                            item_blob=f"{_it_bd.get('name', '')} {_it_bd.get('desc', '')}",
+                            usage_mode=str(_it_bd.get('usage_mode') or ''),
+                            target_hint=str(_sop_bd.get('target') or ''),
+                        )
+                        if _eff_bd.startswith('buff:') else None
+                    )
+                    _pb_scope_bd = str(_pb_bd.get('scope') or '') if isinstance(_pb_bd, dict) else ''
+                    if _pb_scope_bd == 'host':
+                        continue
+                    _is_sensual_it = bool(
+                        (_mod_bd in ('remote_vibe', 'aphrodisiac_potent', 'sensory_lock'))
+                        or (_mod_bd == 'micro_tease' and eff_priv_bd in ('open_public', 'semi_open', 'thin_wall'))
+                        or (isinstance(_pb_bd, dict) and _pb_bd.get('domain') == 'sensual' and _mod_bd != 'wine')
+                    )
+                    _is_phys_dev_it = bool(
+                        _mod_bd == 'remote_vibe'
+                        or (_mod_bd == 'micro_tease' and eff_priv_bd in ('open_public', 'semi_open', 'thin_wall'))
+                    )
+                    if not (_is_sensual_it or _is_phys_dev_it):
+                        continue
+                    _tgt_bd = str(_sop_bd.get('target') or '').strip()
+                    if _pb_scope_bd == 'zone':
+                        _targets_bd = list(_room_h_bd)
+                    elif _tgt_bd in save_store.HEROINES:
+                        _targets_bd = [_tgt_bd]
+                    else:
+                        # actor 级道具目标缺失或非女主时严禁广播全室
+                        continue
+                    for _th_bd in _targets_bd:
+                        if _is_sensual_it:
+                            active_sensual_mod_targets.add(_th_bd)
+                        if _is_phys_dev_it:
+                            active_phys_device_targets.add(_th_bd)
         except Exception:
             pass
         if not intimate_now and cat_now in ('A', 'B') and kept:
@@ -5503,9 +5570,15 @@ def _sanitize_settlement_mechanical_noise(settlement, context, files, root, *, r
                     ev_txt = str(ev.get('evidence') or '')
                     haystack = f'{player_action_txt}\n{ev_txt}'
                     has_explicit_flirt = bool(_EXPLICIT_FLIRT_OR_EROTIC_RE.search(haystack))
-                    has_polite_or_accidental = bool(_POLITE_OR_ACCIDENTAL_RE.search(haystack))
-                    has_buff_sensory_ev = bool(ev_tgt in active_sensual_mod_targets and _buff_sensory_re.search(haystack))
-                    has_phys_dev_ev = bool(ev_tgt in active_phys_device_targets and _buff_sensory_re.search(haystack))
+                    has_polite_ev = bool(_POLITE_OR_ACCIDENTAL_RE.search(ev_txt))
+                    has_polite_action_only = bool(
+                        _POLITE_OR_ACCIDENTAL_RE.search(player_action_txt)
+                        and not re.search(r'试探|暗示|逗|撩|调侃|逼近|贴近|低声|压低|暧昧|有意|刻意|借机|趁机', player_action_txt)
+                    )
+                    has_polite_or_accidental = has_polite_ev or has_polite_action_only
+                    # 道具感官反应只看正文 evidence（ev_txt），严禁拿玩家指令里的「微震器」字样充当女主反应
+                    has_buff_sensory_ev = bool(ev_tgt in active_sensual_mod_targets and _buff_sensory_re.search(ev_txt))
+                    has_phys_dev_ev = bool(ev_tgt in active_phys_device_targets and _buff_sensory_re.search(ev_txt))
                     new_tags = []
                     for t in ev['tags']:
                         if grp_d == 'ds_events' and t == '刺激_物理':
@@ -5546,8 +5619,9 @@ def _sanitize_settlement_mechanical_noise(settlement, context, files, root, *, r
                         and isinstance(ev.get('target'), str) and isinstance(ev.get('tags'), list)
                         and '欲拒还迎_嘴硬心软' in ev['tags']
                         and ev['target'] not in targets_with_flirt):
-                    haystack = f"{player_action_txt}\n{str(ev.get('evidence') or '')}"
-                    has_mod_ev = bool(ev['target'] in active_sensual_mod_targets and _buff_sensory_re.search(haystack))
+                    ev_txt_orb = str(ev.get('evidence') or '')
+                    haystack = f"{player_action_txt}\n{ev_txt_orb}"
+                    has_mod_ev = bool(ev['target'] in active_sensual_mod_targets and _buff_sensory_re.search(ev_txt_orb))
                     if (not _EXPLICIT_FLIRT_OR_EROTIC_RE.search(haystack)) and (not has_mod_ev):
                         rem = [t for t in ev['tags'] if t != '欲拒还迎_嘴硬心软']
                         cleaned.append(f'resolution.events.daily_boundary(dropped_orphan_欲拒还迎_嘴硬心软_on_{cat_now})')
