@@ -2340,8 +2340,14 @@
       return 'user_skip';
     }
     const isEdgeOnly = Boolean(
-      Array.isArray(msgs) && config && msgs[cursor]
-      && String(resolveEffectiveVoiceCfg(resolveVoiceSpeaker(msgs[cursor], config) || '', config, msgs[cursor])?.voice || '').startsWith('edge:')
+      (Array.isArray(msgs) && config && msgs[cursor]
+        && String(resolveEffectiveVoiceCfg(resolveVoiceSpeaker(msgs[cursor], config) || '', config, msgs[cursor])?.voice || '').startsWith('edge:'))
+      || (isCurtainFull && config && !(Array.isArray(msgs) && msgs[cursor]) && (() => {
+        const voices = Object.entries(config)
+          .filter(([k, v]) => k !== '__settings__' && v && typeof v === 'object' && String(v.voice || '').trim())
+          .map(([, v]) => String(v.voice).trim());
+        return voices.length > 0 && voices.every(v => v.startsWith('edge:'));
+      })())
     );
     if (!isEdgeOnly && !(await ensureFishKeyReady())) return 'no_key';
     releaseCurtainAudioGate('superseded');
@@ -23670,37 +23676,52 @@
         .filter(Boolean).map(String)
     );
     save({ preserveRemotePending: !epochChanged, settledRequestIds: settledReqIds });
+    const shouldEnterCommittedAudio = Boolean(
+      !(shouldArmStagedReveal && streamPreview)
+      && !freshActive && prevWasActive && fresh.playback?.segment_id && fresh.playback.segment_id !== prevSegmentId
+      && !seamlessVoiceHandoff && !prevReader && !fresh.task?.cluster_seal && !fresh.playback?.completed
+    );
+    const committedTurn = shouldEnterCommittedAudio ? history.find(t => t.id === fresh.playback.segment_id) : null;
+    const committedTotalMsgs = committedTurn
+      ? Math.max(committedTurn.messages?.length || 0, Number(fresh.playback?.total) || 0)
+      : 0;
+    const shouldHoldFullCurtainAudio = Boolean(
+      committedTurn && committedTotalMsgs > 0 && isFullCurtainMode() && cache.voice && gesture && !document.hidden
+    );
+    const holdToken = shouldHoldFullCurtainAudio ? ++fullCurtainAudioToken : 0;
+    if (shouldHoldFullCurtainAudio) {
+      fullCurtainAudioHoldingId = committedTurn.id;
+    }
     render();
     if (shouldArmStagedReveal && streamPreview) {
       armStagedReveal(streamPreview);
-    } else if (!freshActive && prevWasActive && fresh.playback?.segment_id && fresh.playback.segment_id !== prevSegmentId && !seamlessVoiceHandoff && !prevReader && !fresh.task?.cluster_seal && !fresh.playback?.completed) {
-      const committedTurn = history.find(t => t.id === fresh.playback.segment_id);
-      const revCount = Math.min(committedTurn?.messages?.length || 0, fresh.playback.revealed || 1);
-      const revIdx = committedTurn?.messages?.length ? resolveFocalAudioIndex(committedTurn.messages, revCount) : -1;
-      if (revIdx >= 0 && committedTurn?.messages?.[revIdx]) {
-        const startCommittedSpeak = () => {
-          const firstM = committedTurn.messages[revIdx];
-          if (firstM && !isHiddenNpcThoughtMsg(firstM)) {
-            void speak(withContextHint(firstM, committedTurn.messages, revIdx), committedTurn.id + ':' + revIdx, speakOptsForMessage(firstM));
-          }
-          schedulePrefetchWindow(committedTurn.messages, committedTurn.id, Math.max(revIdx + 1, revCount));
-        };
-        if (isFullCurtainMode() && cache.voice && gesture && !document.hidden) {
-          const holdToken = ++fullCurtainAudioToken;
-          fullCurtainAudioHoldingId = committedTurn.id;
-          updateStageCurtain();
-          void (async () => {
-            try {
-              const cfgNow = await loadVoiceConfig().catch(() => voiceConfigCache);
-              if (holdToken !== fullCurtainAudioToken) return;
-              const gateReason = await waitCurtainAudioGate({
-                turnId: committedTurn.id,
-                mode: 'curtain',
-                cursor: revIdx,
-                msgs: committedTurn.messages,
-                config: cfgNow
-              });
-              if (holdToken !== fullCurtainAudioToken) return;
+    } else if (committedTurn && committedTotalMsgs > 0) {
+      const revCount = Math.min(committedTurn.messages?.length || 0, fresh.playback.revealed || 1);
+      const revIdx = committedTurn.messages?.length ? resolveFocalAudioIndex(committedTurn.messages, revCount) : -1;
+      const hasRevealedFirst = revIdx >= 0 && Boolean(committedTurn.messages?.[revIdx]);
+      const startCommittedSpeak = () => {
+        if (!hasRevealedFirst) return;
+        const firstM = committedTurn.messages[revIdx];
+        if (firstM && !isHiddenNpcThoughtMsg(firstM)) {
+          void speak(withContextHint(firstM, committedTurn.messages, revIdx), committedTurn.id + ':' + revIdx, speakOptsForMessage(firstM));
+        }
+        schedulePrefetchWindow(committedTurn.messages, committedTurn.id, Math.max(revIdx + 1, revCount));
+      };
+      if (shouldHoldFullCurtainAudio) {
+        updateStageCurtain();
+        void (async () => {
+          try {
+            const cfgNow = await loadVoiceConfig().catch(() => voiceConfigCache);
+            if (holdToken !== fullCurtainAudioToken) return;
+            const gateReason = await waitCurtainAudioGate({
+              turnId: committedTurn.id,
+              mode: 'curtain',
+              cursor: revIdx >= 0 ? revIdx : 0,
+              msgs: committedTurn.messages || [],
+              config: cfgNow
+            });
+            if (holdToken !== fullCurtainAudioToken) return;
+            if (hasRevealedFirst) {
               const fm = withContextHint(committedTurn.messages[revIdx], committedTurn.messages, revIdx);
               if (cfgNow && fm && !isHiddenNpcThoughtMsg(fm)) {
                 await hydrateMessageBlobCacheOnly(
@@ -23712,18 +23733,18 @@
                   { verifyPlayable: gateReason === 'ready' }
                 );
               }
-            } catch (_) {} finally {
-              if (holdToken === fullCurtainAudioToken) {
-                fullCurtainAudioHoldingId = '';
-                updateStageCurtain();
-                controls();
-                startCommittedSpeak();
-              }
             }
-          })();
-        } else {
-          startCommittedSpeak();
-        }
+          } catch (_) {} finally {
+            if (holdToken === fullCurtainAudioToken) {
+              fullCurtainAudioHoldingId = '';
+              updateStageCurtain();
+              controls();
+              startCommittedSpeak();
+            }
+          }
+        })();
+      } else {
+        startCommittedSpeak();
       }
     }
     if (shouldShowSettleDoneToast) {

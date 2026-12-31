@@ -938,10 +938,68 @@ async function run() {
     assert.equal(gateCtx.isAutoRetryableVoiceError({ status: 503, code: 'missing_key' }), false);
     assert.equal(gateCtx.isAutoRetryableVoiceError({ name: 'AbortError' }), false);
     assert.equal(gateCtx.isAutoRetryableVoiceError({ name: 'NotAllowedError' }), false);
-    // Verify structural guards added by adversarial audit: cluster_seal guard, paid blob eviction & async skip re-check
+    // Verify structural guards added by adversarial audit: cluster_seal guard, paid blob eviction, async skip re-check & revealed=0 full-curtain hold
     assert.ok(storySource.includes('!fresh.task?.cluster_seal && !fresh.playback?.completed'), 'cluster_seal silent commit must not re-open full curtain audio gate');
     assert.ok(storySource.includes('const cachedUrl = (isRetake || paidCachePickupOnly) ? null : audioCache.get(cacheKey);'), 'paid cache pickup retry must bypass broken local blob');
     assert.ok(storySource.split('curtainSkipRequestedTurnId && curtainSkipRequestedTurnId === turnId').length >= 3, 'waitCurtainAudioGate must re-check curtainSkipRequestedTurnId after awaits');
+    assert.ok(storySource.includes('Math.max(committedTurn.messages?.length || 0, Number(fresh.playback?.total) || 0)'), 'Full curtain audio gate must still hold when revealed===0 truncates committedTurn.messages to []');
+    assert.ok(storySource.includes('cursor: revIdx >= 0 ? revIdx : 0'), 'Full curtain waitCurtainAudioGate must fall back to cursor 0 when revealed===0');
+
+    // Verify waitCurtainAudioGate handles empty msgs=[] (revealed===0) for both pure-Edge and Fish configs
+    const waitGateMatch = storySource.match(/async function waitCurtainAudioGate\([\s\S]*?\n  \}/);
+    assert.ok(waitGateMatch, 'story_client.js missing waitCurtainAudioGate()');
+    const makeWaitCtx = ({ fishKeyOk = true, turnStatus = { turn_id: 't-rev0', plan_sealed: true, required_total: 10, verified_ready: 10, all_verified_ready: true } } = {}) => {
+        const calls = [];
+        const ctx = vm.createContext({
+            cache: { voice: true },
+            gesture: true,
+            document: { hidden: false },
+            curtainSkipRequestedTurnId: '',
+            curtainAudioGate: null,
+            turnTtsProgress: null,
+            VoiceClient: {
+                getTurnTtsStatus: async (tid, cur) => {
+                    calls.push({ tid, cur });
+                    return turnStatus;
+                }
+            },
+            resolveEffectiveVoiceCfg: () => null,
+            resolveVoiceSpeaker: () => '',
+            ensureFishKeyReady: async () => fishKeyOk,
+            releaseCurtainAudioGate: () => {},
+            isCurtainGateSatisfied: (st, g) => gateCtx.isCurtainGateSatisfied(st, g),
+            updateStageCurtain: () => {},
+            checkCurtainAudioGate: () => {},
+            setTimeout, clearTimeout, setInterval, clearInterval,
+            calls
+        });
+        vm.runInContext(waitGateMatch[0], ctx);
+        return ctx;
+    };
+    const fishRev0Ctx = makeWaitCtx({ fishKeyOk: true });
+    const fishRev0Res = await fishRev0Ctx.waitCurtainAudioGate({
+        turnId: 't-rev0', mode: 'curtain', cursor: 0, msgs: [],
+        config: { __settings__: {}, 旁白: { voice: 'fish:abc' } }
+    });
+    assert.equal(fishRev0Res, 'ready', 'Full curtain with revealed===0 (msgs=[]) and Fish key must query turn_status and wait');
+    assert.equal(fishRev0Ctx.calls.length, 1, 'Full curtain with revealed===0 must call getTurnTtsStatus');
+    assert.equal(fishRev0Ctx.calls[0].cur, 0);
+
+    const edgeRev0Ctx = makeWaitCtx({ fishKeyOk: false });
+    const edgeRev0Res = await edgeRev0Ctx.waitCurtainAudioGate({
+        turnId: 't-rev0', mode: 'curtain', cursor: 0, msgs: [],
+        config: { __settings__: {}, 旁白: { voice: 'edge:zh-CN-YunxiNeural' } }
+    });
+    assert.equal(edgeRev0Res, 'ready', 'Full curtain with revealed===0 (msgs=[]) and pure-Edge config must not return no_key');
+    assert.equal(edgeRev0Ctx.calls.length, 1);
+
+    const fishNoKeyRev0Ctx = makeWaitCtx({ fishKeyOk: false });
+    const fishNoKeyRev0Res = await fishNoKeyRev0Ctx.waitCurtainAudioGate({
+        turnId: 't-rev0', mode: 'curtain', cursor: 0, msgs: [],
+        config: { __settings__: {}, 旁白: { voice: 'fish:abc' } }
+    });
+    assert.equal(fishNoKeyRev0Res, 'no_key', 'Full curtain with Fish config and missing key must still return no_key');
+    assert.equal(fishNoKeyRev0Ctx.calls.length, 0);
 
     console.log('PASS story_client & main_template: 4-speaker allowlist, Drama 3 director tag hiding, cache invalidation, ambient soundscape/ducking/prosody, character greetings, Scheme A+B confirm, v3 Archive Center & item fusion/batch tray');
     console.log('All frontend checks passed; external requests: 0');
