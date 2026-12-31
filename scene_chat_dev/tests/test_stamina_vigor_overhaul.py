@@ -419,7 +419,8 @@ class StaminaVigorOverhaulTests(unittest.TestCase):
             prose_text=prose_r2, facts=facts_r2, calc_notes_out=notes_r2,
         )
         self.assertEqual(st_r2['intimate']['host_phys']['session_releases'], 2)
-        self.assertEqual(st_r2['intimate']['control']['苏婉青'], 2)
+        # 私密破界内射(+3) + 连续释放持久续航震撼(+2) = +5
+        self.assertEqual(st_r2['intimate']['control']['苏婉青'], 5)
         self.assertTrue(any('连续释放持久续航震撼' in str(n.get('text') or '') for n in notes_r2))
 
     def test_07_languor_relation_options(self):

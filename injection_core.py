@@ -3539,10 +3539,14 @@ _BODY_ACT_PATTERNS = {
         r'(?:吻|舔|吮|揉|揉按|推揉|轻揉|慢揉|旋揉|一旋|捏|轻捏|轻压|按压|托住|托进|托起|覆上|滑过|滑抚|摩挲|磨蹭|蹭过|轻蹭|刮摩|刮蹭)[^\n。！？]{0,10}(?:玉足|赤足|右足|左足|双足|纤足|秀足|美足|柔足|右脚|左脚|双脚|赤脚|光脚|足弓|足心|足底|脚心|脚底|脚背|足背|脚面|足面|脚踝|足踝|脚腕|脚尖|足尖|脚趾|趾腹|趾缝|脚跟|足跟|脚后跟|后跟)'
     ),
     'core': re.compile(
-        r'内射|外射|素股|抽插|顶弄|指尖探入|深处撞击|整根(?:没入|进出|顶|插|操)|'
-        r'(?:插入|插进|顶进|捅进|操进|肏进|干进|抠进)[^\n。！？]{0,8}(?:体内|深处|花穴|花径|花心|花瓣|湿热|小穴|穴口|骚逼|嫩逼|逼|蜜穴|肉穴|淫穴|骚穴|穴里|穴内|穴壁|阴唇|花唇|阴户|阴道|逼缝|逼口|逼里|逼肉)|'
-        r'进入(?![^\n。！？]{0,8}(?:花园|花房|花店|花坛|走廊|通道|大厅|客厅|房间|画室|卧室|书房|公司|院子|电梯|会议室|办公室|商场|楼))[^\n。！？]{0,8}(?:体内|花穴|花径|花心|湿热|小穴|穴口|骚逼|嫩逼|逼|(?:她|身体|腿间|私处)[^\n。！？]{0,4}深处)|'
-        r'(?:操|肏|干|插|捅|顶|抠|撞|抽送|冲撞|顶撞|刺入|挺入|塞入)[^\n。！？]{0,8}(?:小穴|骚逼|嫩逼|穴口|穴肉|阴蒂|逼|花心|花穴|蜜穴|肉穴|淫穴|骚穴|穴里|穴内|穴壁|阴唇|花唇|阴户|阴道)|'
+        r'内射|中出|外射|素股|抽插|顶弄|深凿|指尖探入|深处撞击|整根(?:没入|进出|顶|插|操)|'
+        r'(?:贯通|贯穿)[^\n。！？]{0,14}(?:小穴|穴口|穴内|穴里|穴壁|穴肉|花心|花穴|花径|宫口|蜜穴|肉穴|淫穴|骚穴|骚逼|嫩逼|逼|体内|深处)|'
+        r'(?:射进|射入|射在|射满|灌进|灌入|灌满|倾泻进|倾泻入|注入|涌入)[^\n，,。！？；;]{0,18}(?:子宫|花心|花穴|花径|小穴|穴口|穴内|穴里|穴心|宫口|嫩逼|骚逼|蜜穴|肉穴|淫穴|骚穴)|'
+        r'(?:精液|浓精|白浊|精关|浊液|浊流|精水|肉棒|龟头|鸡巴|柱身|最后一滴)[^\n。！？]{0,24}(?:射进|射入|射在|射满|灌进|灌入|灌满|倾泻进|倾泻入|注入|涌入)[^\n，,。！？；;]{0,18}(?:体内|深处|里面|里头|泥泞)|'
+        r'(?:射进|射入|射在|射满)[^\n，,。！？；;]{0,10}(?:她|沈知韫|知韫|苏婉青|婉青|徐念薇|念薇|女人|母亲|妈|大嫂|嫂子|二姐)[^\n，,。！？；;]{0,8}(?:体内|深处|里面|里头)|'
+        r'(?:插入|插进|顶进|捅进|操进|肏进|干进|抠进)[^\n。！？]{0,8}(?:体内|深处|花穴|花径|花心|花瓣|湿热|小穴|穴口|骚逼|嫩逼|逼|蜜穴|肉穴|淫穴|骚穴|穴里|穴内|穴壁|阴唇|花唇|阴户|阴道|宫口|逼缝|逼口|逼里|逼肉)|'
+        r'进入(?![^\n。！？]{0,8}(?:花园|花房|花店|花坛|走廊|通道|大厅|客厅|房间|画室|卧室|书房|公司|院子|电梯|会议室|办公室|商场|楼))[^\n。！？]{0,8}(?:体内|花穴|花径|花心|湿热|小穴|穴口|宫口|骚逼|嫩逼|逼|(?:她|身体|腿间|私处)[^\n。！？]{0,4}深处)|'
+        r'(?:操|肏|干|插|捅|顶|抠|撞|撞在|撞上|撞实|顶死|抵死|狠顶|猛顶|重顶|抽送|冲撞|顶撞|刺入|挺入|塞入)[^\n。！？]{0,12}(?:小穴|骚逼|嫩逼|穴口|穴肉|阴蒂|逼|花心|花穴|花径|宫口|蜜穴|肉穴|淫穴|骚穴|穴里|穴内|穴壁|阴唇|花唇|阴户|阴道)|'
         r'(?:鸡巴|肉棒|龟头)[^\n。！？]{0,10}(?:顶进|插进|操进|捅进|没入|抵住|进出|抽插|埋进|撞|操|肏|磨蹭)'
     ),
 }
@@ -3553,20 +3557,23 @@ _MALE_DIRECT_STIM_SERVICE_RE = re.compile(
     r'(?:鸡巴|肉棒|龟头|阳具|性器|肉柱)[^\n。！？]{0,10}(?:被含|被舔|被吮|被握|被撸|被套弄|被夹|被踩|被蹭|磨蹭|埋进(?:胸|双乳|乳沟)|抵在(?:唇|嘴|足心|脚心|胸))'
 )
 _MALE_DIRECT_STIM_CORE_RE = re.compile(
-    r'内射|外射|射进.{0,8}(?:体内|深处|里面|子宫|花心|宫口)|射在.{0,6}(?:体内|深处|子宫|花心|宫口)|'
-    r'(?:灌进|灌入|灌满|射满|倾泻进|注入|涌入)[^\n。！？]{0,10}(?:体内|深处|里面|子宫|花心|花穴|小穴|宫口|嫩逼)|'
-    r'素股|抽插|顶弄|深处撞击|整根(?:没入|进出|顶|插|操)|'
-    r'(?:插入|插进|顶进|捅进|操进|肏进|干进)[^\n。！？]{0,8}(?:体内|深处|花穴|花径|花心|花瓣|湿热|小穴|穴口|骚逼|嫩逼|逼)|'
-    r'进入(?![^\n。！？]{0,8}(?:花园|花房|花店|花坛|走廊|通道|大厅|客厅|房间|画室|卧室|书房|公司|院子|电梯|会议室|办公室|商场|楼))[^\n。！？]{0,8}(?:体内|花穴|花径|花心|湿热|小穴|穴口|骚逼|嫩逼|逼|(?:她|身体|腿间|私处)[^\n。！？]{0,4}深处)|'
+    r'内射|中出|外射|'
+    r'(?:射进|射入|射在|射满|灌进|灌入|灌满|倾泻进|倾泻入|注入|涌入)[^\n，,。！？；;]{0,18}(?:子宫|花心|花穴|花径|小穴|穴口|穴内|穴里|穴心|宫口|嫩逼|骚逼|蜜穴|肉穴|淫穴|骚穴)|'
+    r'(?:精液|浓精|白浊|精关|浊液|浊流|精水|肉棒|龟头|鸡巴|柱身|最后一滴)[^\n。！？]{0,24}(?:射进|射入|射在|射满|灌进|灌入|灌满|倾泻进|倾泻入|注入|涌入)[^\n，,。！？；;]{0,18}(?:体内|深处|里面|里头|泥泞)|'
+    r'(?:射进|射入|射在|射满)[^\n，,。！？；;]{0,10}(?:她|沈知韫|知韫|苏婉青|婉青|徐念薇|念薇|女人|母亲|妈|大嫂|嫂子|二姐)[^\n，,。！？；;]{0,8}(?:体内|深处|里面|里头)|'
+    r'素股|抽插|顶弄|深凿|深处撞击|整根(?:没入|进出|顶|插|操)|'
+    r'(?:贯通|贯穿)[^\n。！？]{0,14}(?:小穴|穴口|穴内|穴里|穴壁|穴肉|花心|花穴|花径|宫口|蜜穴|肉穴|淫穴|骚穴|骚逼|嫩逼|逼|体内|深处)|'
+    r'(?:插入|插进|顶进|捅进|操进|肏进|干进)[^\n。！？]{0,8}(?:体内|深处|花穴|花径|花心|花瓣|湿热|小穴|穴口|宫口|骚逼|嫩逼|逼)|'
+    r'进入(?![^\n。！？]{0,8}(?:花园|花房|花店|花坛|走廊|通道|大厅|客厅|房间|画室|卧室|书房|公司|院子|电梯|会议室|办公室|商场|楼))[^\n。！？]{0,8}(?:体内|花穴|花径|花心|湿热|小穴|穴口|宫口|骚逼|嫩逼|逼|(?:她|身体|腿间|私处)[^\n。！？]{0,4}深处)|'
     r'(?:鸡巴|肉棒|龟头|阳具|肉柱)[^\n。！？]{0,10}(?:顶进|插进|操进|捅进|没入|抵住|进出|抽插|埋进|撞|操|肏)|'
-    r'(?:顶到|顶住|顶入|顶进|顶|插了进|插在|插到|探入|探进|探上|探到|探向|抵进|刺入|挺入|挺进|没入|塞入|塞进|埋进|捣进|戳进|狠操|猛操|狠插|猛插|狂插|操弄|抽送|捅到|撞击|冲撞|顶撞)'
+    r'(?:顶到|顶住|顶入|顶进|顶死|抵死|狠顶|猛顶|重顶|顶|插了进|插在|插到|探入|探进|探上|探到|探向|抵进|刺入|挺入|挺进|没入|塞入|塞进|埋进|捣进|戳进|狠操|猛操|狠插|猛插|狂插|操弄|抽送|捅到|撞击|撞在|撞上|撞实|冲撞|顶撞)'
     r'(?![^\n。！？]{0,8}(?:裤袋|衣袋|口袋|袖袋|皮包|手包|背包|公文包|抽屉|箱子|柜子|衣柜|走廊|花园|巷子|房门|门缝|夜色|阴影|雾气|人群|记忆|脑海|心底|内心|眼底|眸底))'
-    r'[^\n。！？]{0,8}(?:小穴|穴口|穴内|穴里|穴壁|穴肉|花心|花穴|蜜穴|肉穴|淫穴|骚穴|骚逼|嫩逼|逼|阴唇|花唇|阴户|阴道|体内|深处)'
+    r'[^\n。！？]{0,14}(?:小穴|穴口|穴内|穴里|穴壁|穴肉|花心|花穴|花径|宫口|蜜穴|肉穴|淫穴|骚穴|骚逼|嫩逼|逼|阴唇|花唇|阴户|阴道|体内|深处)'
 )
 _NON_PENILE_CORE_TOOL_RE = re.compile(r'手指|指尖|指腹|食指|中指|无名指|舌尖|舌头|唇舌|按摩棒|震动棒|跳蛋|假阳具|情趣棒|道具|玩具')
-_EXPLICIT_PENILE_RE = re.compile(r'鸡巴|肉棒|龟头|阳具|肉柱|分身|整根|内射|外射|射进|射在|射满|灌进|灌入|灌满|倾泻进|精液|白浊|素股')
+_EXPLICIT_PENILE_RE = re.compile(r'鸡巴|肉棒|龟头|阳具|肉柱|分身|整根|内射|中出|外射|射进|射入|射在|射满|灌进|灌入|灌满|倾泻进|倾泻入|精液|浓精|白浊|素股')
 _MALE_ORAL_RELEASE_RE = re.compile(
-    r'口爆|(?:射进了?|射在了?|灌进|灌入|灌满|倾泻进|涌入)[^\n。！？]{0,10}(?:口腔|口中|嘴里|喉咙|舌尖|唇间)'
+    r'口爆|(?:射进了?|射入了?|射在了?|灌进|灌入|灌满|倾泻进|倾泻入|涌入)[^\n。！？]{0,10}(?:口腔|口中|嘴里|喉咙|舌尖|唇间)'
 )
 _MALE_EXTERNAL_RELEASE_RE = re.compile(
     r'(?:外射|射在了?|射了.{0,4}一身|射满|喷洒在了?|浇洒在了?|浇在了?|洒在了?|溅洒在了?|溅在了?)[^\n。！？]{0,16}'
@@ -3574,9 +3581,9 @@ _MALE_EXTERNAL_RELEASE_RE = re.compile(
     r'双脚|赤足|玉足|纤足|秀足|美足|足背|脚背|足弓|脚面|脚趾|趾头|趾缝|脚心|足底|脚踝|脚上|足上)'
 )
 _LITERARY_HOST_RELEASE_RE = re.compile(
-    r'内射|外射|口爆|射出|射进|射在|喷洒在|浇洒在|浇在|洒在|射满|交了底|交出底|'
+    r'内射|中出|外射|口爆|射出|射进|射入|射在|喷洒在|浇洒在|浇在|洒在|射满|交了底|交出底|'
     r'精关[^\n，,。；;！!]{0,6}(?:决堤|失守|骤松|溃堤)|'
-    r'(?:精液|白浊|滚烫热流|滚烫浊液|浓精|炽热浊流|热流)[^\n。！？]{0,12}(?:喷涌|喷出|喷射|激射|射出|倾泻|涌入|灌进|灌入|灌满|尽数|洒落|浇洒|浇在|洒在)|'
+    r'(?:精液|白浊|滚烫热流|滚烫浊液|浓精|炽热浊流|热流)[^\n。！？]{0,14}(?:喷涌|喷出|喷射|激射|射出|射入|射进|倾泻|涌入|灌进|灌入|灌满|尽数|洒落|浇洒|浇在|洒在)|'
     r'(?:徐志北|志北|你|我|他|肉棒|龟头|分身|下身)[^\n。！？]{0,16}(?:释放了|缴械|(?:尽数|悉数|彻底)[^\n。！？]{0,6}(?:倾泻|释放|释出|交出))'
 )
 _HOST_RELEASE_NON_MALE_RE = re.compile(
@@ -3584,10 +3591,12 @@ _HOST_RELEASE_NON_MALE_RE = re.compile(
     r'(?:她|沈知韫|知韫|苏婉青|婉青|徐念薇|念薇)[^\n，。！？]{0,10}(?:彻底|骤然|失控)?(?:释放了?|缴械)'
 )
 _HOST_RELEASE_NEG_RE = re.compile(
-    r'忍住(?:没|不|了)?|强忍|憋住|生生忍下|没(?:有)?(?:射|释放|内射|外射|口爆|倾泻|灌进|灌入|灌满|注入)|'
-    r'未(?:射|释放|内射|外射|口爆|倾泻|灌进|灌入|灌满|注入)|'
-    r'不(?:射|释放|内射|外射|口爆|倾泻|灌进|灌入|灌满|注入)|'
-    r'将要|差点|险些|快要|准备|之前|即将|想要|差一点|差半步|避免|悬停|寸止|严禁代打'
+    r'忍住(?:没|不|了)?|强忍|憋住|生生忍下|'
+    r'没(?:有|敢|能|来得及)?(?:射|释放|内射|中出|外射|口爆|倾泻|灌进|灌入|灌满|注入|涌入)|'
+    r'未(?:射|释放|内射|中出|外射|口爆|倾泻|灌进|灌入|灌满|注入|涌入)|'
+    r'并未[^\n，,。！？]{0,6}(?:射|释放|内射|中出|外射|口爆|倾泻|灌进|灌入|灌满|注入|涌入)|'
+    r'(?:不敢|不能|不要|别|绝不(?:会)?|不)[^\n，,。！？]{0,4}(?:射|释放|内射|中出|外射|口爆|倾泻|灌进|灌入|灌满|注入|涌入)|'
+    r'将要|差点|险些|快要|准备|之前|即将|想要|下次|差一点|差半步|避免|悬停|寸止|严禁代打'
 )
 _PEAK_HARMLESS_MOD_RE = re.compile(
     r'再也不能(?:忍耐|控制|克制|按捺|自持)|不能自已|再也忍不住|忍不住|再也绷不住|绷不住|撑不住|扛不住|兜不住|藏不住|受不住|禁不住|'
@@ -3650,7 +3659,7 @@ _PART = re.compile(
     r'大腿内侧|大腿根|大腿|腿根|腿心|腿间|小腿|腿肚|脚腕|脚后跟|脚跟|足跟|后跟|脚底|足底|脚踝|足踝|踝骨|踝关节|足弓|足尖|脚尖|脚背|足背|脚面|足面|脚趾|趾腹|趾缝|足心|脚心|玉足|赤足|右足|左足|双足|纤足|秀足|美足|柔足|右脚|左脚|双脚|赤脚|光脚|脚丫|小脚|鞋尖|'
     r'耳后|耳垂|耳廓|耳根|耳尖|耳畔|后颈|颈后|颈侧|脖颈|颈窝|围裙系带|喉头|喉咙|锁骨窝|锁骨|肩带|领口|胸口|胸部|胸乳|胸脯|酥胸|乳沟|乳肉|奶肉|乳尖|奶尖|奶头|奶子|大奶|乳房|双乳|乳头|乳晕|'
     r'唇瓣|嘴角|唇角|嘴唇|双唇|唇边|下巴|唇|手腕|腕骨|腕间|腕部|指腹|指尖|指节|指根|指缝|指间|手心|掌心|手背|手指|十指相扣|'
-    r'花心|花穴|蜜穴|肉穴|淫穴|骚穴|骚逼|嫩逼|逼缝|逼口|逼里|逼肉|阴唇|花唇|阴户|阴道|穴里|穴内|穴心|穴壁|穴肉|穴口|阴蒂|小穴|'
+    r'花心|花穴|花径|宫口|蜜穴|肉穴|淫穴|骚穴|骚逼|嫩逼|逼缝|逼口|逼里|逼肉|阴唇|花唇|阴户|阴道口|阴道|穴里|穴内|穴心|穴壁|穴肉|穴口|阴蒂|小穴|'
     r'腰侧|腰间|腰肢|纤腰|腰窝|脸颊|肩头|肩膀|背部|后背|小腹|肚脐|鬓角|臀肉|臀瓣|臀缝|臀尖|翘臀|臀|屁股')
 _CUE_PARTS = {
     'shen_foot_echo': r'脚踝|足踝|踝骨|踝关节|足弓|足尖|脚尖|脚背|足背|脚面|足面|脚趾|趾腹|趾缝|足心|脚心|足底|脚底|脚后跟|脚跟|足跟|后跟|玉足|赤足|右足|左足|双足|纤足|秀足|美足|柔足|右脚|左脚|双脚|赤脚|光脚|脚丫|小脚|鞋尖',
@@ -3994,7 +4003,7 @@ def _contact_details(text, speaker, cast):
         )
         _has_tier2_verb = bool(re.search(r'吻住|吻上|亲吻|深吻|热吻|拥吻|揉按|推揉|揉捏|按揉|抓揉|揉弄|揉搓|旋揉|摩挲|磨蹭|爱抚|缠绵|挑逗|碾|刮摩|抽插|抽送|顶弄|撞击', text))
         _deep_core_part = bool(re.fullmatch(
-            r'小穴|阴蒂|穴口|穴里|穴内|穴心|穴壁|穴肉|花心|花穴|蜜穴|肉穴|淫穴|骚穴|骚逼|嫩逼|逼缝|逼口|逼里|逼肉|阴唇|花唇|阴户|阴道',
+            r'小穴|阴蒂|穴口|穴里|穴内|穴心|穴壁|穴肉|花心|花穴|花径|宫口|蜜穴|肉穴|淫穴|骚穴|骚逼|嫩逼|逼缝|逼口|逼里|逼肉|阴唇|花唇|阴户|阴道口|阴道',
             key,
         ))
         _deep_oral_chest_part = bool(
@@ -4042,6 +4051,11 @@ def is_hard_stop(row) -> bool:
         and not row.get('soft_coy_stop')
         and not row.get('superseded_by_beat')
     )
+
+
+def is_terminating_stop(row) -> bool:
+    """True for stop facts that genuinely terminate/block subsequent physical contact (excludes ongoing resisted intimacy)."""
+    return bool(is_hard_stop(row) and not row.get('resisted_ongoing'))
 
 
 def action_facts(messages, active_cast, *, player_input='', beat_boundaries=None, intimate_hint=False):
@@ -4196,7 +4210,7 @@ def action_facts(messages, active_cast, *, player_input='', beat_boundaries=None
             everyday = re.search(
                 r'推开(?:了)?[^\n，,。；;！!]{0,12}(?:门|窗|帘|椅子|茶盏|茶杯|杯子|碗|文件|文件夹|箱子|抽屉|纸袋|盒子|书|餐盘)'
                 r'|(?:门|窗|木门|房门|车门|玻璃门|门扉|纱帘|文件|文件夹|茶盏|茶杯|杯子|椅子)[^\n，,。；;！!]{0,16}(?:被[^\n，,。；;！!]{0,8})?推开'
-                r'|(?:避开|躲开)(?:了)?[^\n，,。；;！!]{0,14}(?:灯光|台灯|光圈|光晕|光线|强光|亮光|暗处|阴影|角落|桌角|茶几|家具|障碍|玻璃|镜头|摄像头|反光|路人|视线|目光|眼神|对视|直视|注视|人群|人流|耳目|监控|秘书|佣人|保姆|宾客|记者|晚高峰|早高峰|高峰|车流|拥堵|争斗|纷争|是非|雨|风|凉意|冷风|水渍|伤口|痛处|话题|问题|锋芒|热气|吐息|呼气|喘息|气息)'
+                r'|(?:避开|躲开)(?:了)?[^\n，,。；;！!]{0,16}(?:灯光|台灯|光圈|光晕|光线|强光|亮光|暗处|阴影|角落|桌角|茶几|家具|障碍|玻璃|镜头|摄像头|反光|路人|视线|目光|眼神|对视|直视|注视|人群|人流|耳目|监控|秘书|佣人|保姆|宾客|记者|晚高峰|早高峰|高峰|车流|拥堵|争斗|纷争|是非|雨|风|凉意|冷风|水渍|伤口|伤处|肿处|脚踝|足踝|痛处|话题|问题|锋芒|热气|吐息|呼气|喘息|气息)'
                 r'|撤回(?:了)?[^\n，,。；;！!]{0,8}(?:消息|报价|短信|文件|方案|申请)'
                 r'|(?:收回手|松开手)(?:指)?(?:重新|起身|改为|转而|去|拿|把|关|开|端|翻|靠|落|搭|放|插|揣|垂|顺势|理|拨|拂|替|擦|扶|整|抚|勾|托|揽|抱)'
                 r'|(?:听话地|顺着[^\n，,。；;！!]{0,8}|暂且|先)[^\n，,。；;！!]{0,6}(?:松开手|收回手)'
@@ -4211,69 +4225,140 @@ def action_facts(messages, active_cast, *, player_input='', beat_boundaries=None
             stop_neg = bool(re.search(
                 r'没(?:有)?(?:停|推开|躲开|避开|抽回|收回|挣开|挣脱|松开|甩开|反抗|拒绝)|未(?:推开|躲开|避开|抽回|收回|挣开|拒绝)|并未(?:推开|躲开|避开|抽回|拒绝)|不曾(?:推开|躲开|避开|拒绝)|'
                 r'别停|不要停|说过|差点|险些|想起|假设|回忆|曾经|转述|听说|提到|'
-                r'(?:哪有|哪会|怎么会|哪舍得|岂会|不会让|休想让)[^\n，,。；;！!]{0,10}(?:停|推开|躲开|抽回)|'
+                r'(?:哪有|哪会|怎么会|哪舍得|岂会|不会让|休想让)[^\n，,。；;！!]{0,12}(?:停|推开|躲开|抽回)|'
                 r'(?:按|揉|摸|弄|抱|亲)了?(?:两下|一下|一会儿|几下|完)就(?:赶紧|快)?(?:停手|停下|松手|收手)|'
                 r'(?:刚才|方才|此前|先前)[^\n，,。；;！!]{0,10}(?:推开|避开|躲开|抽回|撤回)的',
                 clause,
             )) or (
                 not re.search(r'别碰|住手|停手|放开我|喊停|叫停', clause)
                 and bool(re.search(
-                    r'(?:原本|本想|本来想|本要|刚想|正想|想要|正要|就要)[^\n，,。；;！!]{0,12}(?:抽回|撤回|推开|躲开|避开|收回|甩开|松开|停下)|'
-                    r'(?<!不)想(?:把|将)?[^\n，,。；;！!]{0,10}(?:抽回|撤回|推开|躲开|避开|收回|甩开|松开|停下)|'
+                    r'(?:原本|本想|本来想|本要|刚想|正想|想要|正要|就要)[^\n，,。；;！!]{0,14}(?:抽回|撤回|推开|躲开|避开|收回|甩开|松开|停下)|'
+                    r'(?<!不)想(?:把|将)?[^\n，,。；;！!]{0,12}(?:抽回|撤回|推开|躲开|避开|收回|甩开|松开|停下)|'
                     r'(?:抽不回|缩不回|推不开|躲不开|甩不开|挣不开|使不出[^\n，,。；;！!]{0,6}(?:劲|力)|软得[^\n，,。；;！!]{0,12}(?:抽回|使不出|动不了|无力))|'
                     r'(?:舍不得|没能|未能|终究没|根本没|却没|反倒没)[^\n，,。；;！!]{0,10}(?:抽回|撤回|推开|躲开|避开|收回|甩开|停下)',
                     clause,
                 ))
             )
             forceful_push = bool(re.search(r'(?:一把|用力|猛地|狠狠|骤然|冷声|厉声|使劲|猛然)[^\n，,。；;！!]{0,4}推开', clause))
-            if _STOP.search(stop_text) and (not everyday or forceful_push or re.search('别碰|住手|停手|放开我|喊停|叫停',clause)) and not stop_neg:
+            _host_non_terminate_act = bool(
+                kind != 'dialogue'
+                and (subject == _HOST or speaker == _HOST)
+                and subject not in cast
+                and not forceful_push
+                and not re.search(r'彻底停手|彻底停下|停下动作(?:退开|起身|收手)|就此停手|到此为止|结束互动|喊停|叫停|放开我|别碰我', clause)
+                and re.search(r'避开|躲开|松开手|收回手|抽回|撤回', clause)
+            )
+            _host_dialogue_tease_stop = bool(
+                kind == 'dialogue'
+                and speaker == _HOST
+                and not re.search(r'^(?:我|先)?(?:停一下|停下来|停手|住手|到此为止|不继续)', clause)
+            )
+            if (_STOP.search(stop_text)
+                    and not _host_non_terminate_act
+                    and not _host_dialogue_tease_stop
+                    and (not everyday or forceful_push or re.search('别碰|住手|停手|放开我|喊停|叫停',clause))
+                    and not stop_neg):
                 targets = [subject] if subject in cast else cast
                 raw_boundary = bool(re.search(r'停一下$|停下来?$|停手|住手|到此为止$|不要了$|叫停|喊停|说停|别继续$|别再?[碰摸吻按]|放开我|^停[吧啊呀了！!。]*$',clause))
-                # 亲密进行态（方案 A）：女主对白中带情动喘息/受不了语境且无冷喝/推搡等硬拒斥动作时，
-                # 结合后文无硬拒斥或出现主动迎合，降级为 soft_coy_stop，不把后续真实抽插误锁为 blocked。
+                # 区分：1) 真实物理中止/疲惫叫停(hard terminate); 2) 亲密娇喘软求饶(soft_coy_stop);
+                #       3) 物理持续压制/抽插进行中的抗拒(resisted_ongoing：物理事实照实记录，态度/好感层独立结算)。
+                _other_h_coy = [oh for oh in save_store.HEROINES if oh != subject] if subject in cast else []
+                _sub_short = subject[1:] if subject in cast else ''
+                _later_sub_lines = []
+                _later_action_lines = []
+                _later_all_host_lines = []
+                for m2 in msg_list[index + 1:]:
+                    if not isinstance(m2, dict) or m2.get('kind') not in ('action', 'narration', 'dialogue'):
+                        continue
+                    t2 = str(m2.get('text') or '')
+                    spk2 = m2.get('speaker')
+                    if subject in cast:
+                        has_sub2 = (spk2 == subject) or (subject in t2) or (_sub_short in t2)
+                        has_other2 = (spk2 in _other_h_coy) or any((oh in t2 or oh[1:] in t2) for oh in _other_h_coy)
+                        if has_sub2 or (len(cast) == 1 and not has_other2):
+                            _later_sub_lines.append(t2)
+                        if spk2 == _HOST and (has_sub2 or (len(cast) == 1 and not has_other2)):
+                            _later_all_host_lines.append(t2)
+                        if m2.get('kind') in ('action', 'narration'):
+                            t2_noq = re.sub(r'“[^”]*”|「[^」]*」|『[^』]*』|"[^"]*"', ' ', t2)
+                            # 双女主场若同时提及他名且本句为 subject 旁观他名，不把对另一人的亲密动作错归给 subject
+                            if has_other2 and has_sub2 and re.search(rf'(?:{re.escape(subject)}|{re.escape(_sub_short)})[^\n，,。！？]{{0,8}}(?:冷眼)?(?:看着|盯着|站在一旁|退到一旁|别过脸)', t2_noq):
+                                continue
+                            if (has_sub2 and not has_other2) or (len(cast) == 1 and not has_other2):
+                                _later_action_lines.append(t2_noq)
+                _later_prose = '\n'.join(_later_sub_lines)
+                _later_prose_no_neg_push = re.sub(r'(?:没能|未能|推不开|根本没|终究没|想|想要|本想|试图)[^\n，,。！？]{0,4}推开', '', _later_prose)
+                _is_physical_break_or_fatigue = bool(
+                    forceful_push
+                    or re.search(
+                        r'到此为止|滚出去|滚开|绝不可能|歇一会儿|休息一下|真的累|累得受不了|很痛|好疼|弄疼|'
+                        r'退到门边|挣脱起身|推拒着起身|冷着脸起身|转身离开|甩开.{0,4}退开|按住你的手背认真摇|认真摇(?:了)?摇头',
+                        text, re.I,
+                    )
+                    or re.search(
+                        r'一把推开|用力推开|狠狠推开|推开(?:徐志北|志北|你|他|我)|推开.{0,8}(?:起身|退|门边|走)|冷着脸起身|退到门边|向后退开|退开.{0,4}步|后退.{0,4}步|冷着脸.{0,12}(?:拉起|遮住|拢紧|起身|退)|挣脱起身|推拒着起身|转身离开|按住你的手背认真摇|认真摇(?:了)?摇头',
+                        _later_prose_no_neg_push,
+                    )
+                )
+                # 仅以非对白、非否定、非遮衣整理后的实质性爱抚/性交动作判定肉体是否客观持续
+                _later_substantive_intimate = False
+                for _act_blob in _later_action_lines:
+                    for _act_cl in re.split(r'[，,。；;！!\n]+', _act_blob):
+                        _ac = _act_cl.strip()
+                        if not _ac:
+                            continue
+                        _ac_clean = _PEAK_HARMLESS_MOD_RE.sub('', _ac)
+                        if _NOT_FACT.search(_ac_clean):
+                            continue
+                        if re.search(r'遮住|盖住|拉好|拉起|整理|扣上|披上|合拢|退开|后退|挡住|护住', _ac):
+                            continue
+                        if re.search(
+                            r'抽插|顶弄|顶撞|冲撞|深凿|贯通|没入|插入|插进|顶入|顶进|内射|中出|射进|射入|灌进|灌入|灌满|高潮|绝顶|痉挛|深吻|热吻|'
+                            r'(?:揉捏|揉弄|吮吸|含吮|舔舐|吻上|吻住)[^\n，,。！？]{0,10}(?:胸|乳|奶|唇|小穴|穴|阴蒂|玉足|赤足|脚趾|足弓)',
+                            _ac,
+                        ):
+                            _later_substantive_intimate = True
+                            break
+                    if _later_substantive_intimate:
+                        break
                 _is_coy_plea_stop = False
                 if (
                     kind == 'dialogue'
                     and subject in cast
                     and _in_deep_intimate
-                    and not forceful_push
+                    and not _is_physical_break_or_fatigue
                     and not _HARD_REFUSAL_STOP_RE.search(text)
-                    and not re.search(r'到此为止|滚出去|滚开|放开我|别碰我|停手|住手|歇一会儿|休息一下|真的累|累得|不舒服|别继续|求你停|很痛|好疼|弄疼|别再碰|停下来吧', text, re.I)
+                    and not re.search(r'放开我|别碰我|停手|住手|别继续|求你停|别再碰|停下来吧', text, re.I)
                     and _INTIMATE_COY_PLEA_RE.search(text)
                 ):
-                    _other_h_coy = [oh for oh in save_store.HEROINES if oh != subject]
-                    _sub_short = subject[1:]
-                    _later_sub_lines = []
-                    _later_all_host_coerce = []
-                    for m2 in msg_list[index + 1:]:
-                        if not isinstance(m2, dict) or m2.get('kind') not in ('action', 'narration', 'dialogue'):
-                            continue
-                        t2 = str(m2.get('text') or '')
-                        spk2 = m2.get('speaker')
-                        has_sub2 = (spk2 == subject) or (subject in t2) or (_sub_short in t2)
-                        has_other2 = (spk2 in _other_h_coy) or any(oh in t2 for oh in _other_h_coy)
-                        if has_sub2 or (len(cast) == 1 and not has_other2):
-                            _later_sub_lines.append(t2)
-                        if spk2 == _HOST and (has_sub2 or (len(cast) == 1 and not has_other2)):
-                            _later_all_host_coerce.append(t2)
-                    _later_prose = '\n'.join(_later_sub_lines)
                     _later_hard_rej = bool(
                         _HARD_REFUSAL_STOP_RE.search(_later_prose)
-                        or any(_HARD_REFUSAL_STOP_RE.search(ht) for ht in _later_all_host_coerce)
+                        or any(_HARD_REFUSAL_STOP_RE.search(ht) for ht in _later_all_host_lines)
                     )
                     _later_yield = bool(_LATER_YIELD_RE.search(_later_prose))
-                    if not _later_hard_rej and (_later_yield or re.search(r'哈啊|唔嗯|嗯啊|太深了|好胀|顶到最里头|moaning|panting|breathless', text, re.I)):
+                    if not _later_hard_rej and (_later_yield or _later_substantive_intimate or re.search(r'哈啊|唔嗯|嗯啊|太深了|好胀|顶到最里头|moaning|panting|breathless', text, re.I)):
                         _is_coy_plea_stop = True
+                # 亲密进行中肉体持续压制的口头抗拒/无力推拒（物理事实照实结算，态度与好感仍按边界抗拒处理）
+                _is_resisted_ongoing = bool(
+                    not _is_coy_plea_stop
+                    and not _is_physical_break_or_fatigue
+                    and subject in cast
+                    and _in_deep_intimate
+                    and _later_substantive_intimate
+                    and not re.search(r'被拦下|没能碰到|只好收手|停了下来|立刻松手|退出去', _later_prose)
+                )
                 for who in targets:
                     if _is_coy_plea_stop:
                         record('stop', who, subject, 'stopped', boundary=False, soft_coy_stop=True, beat_index=cur_beat_idx)
+                    elif _is_resisted_ongoing:
+                        record('stop', who, subject, 'stopped', boundary=raw_boundary, resisted_ongoing=True, beat_index=cur_beat_idx)
                     else:
                         stopped.add(who)
                         if raw_boundary:
                             hard_boundary_stopped.add(who)
                         # Physical withdrawal is immediate. Persist a pause only for explicit personal boundaries.
                         record('stop',who,subject,'stopped',boundary=raw_boundary,beat_index=cur_beat_idx)
-                if not _is_coy_plea_stop:
+                if not _is_coy_plea_stop and not _is_resisted_ongoing:
                     recent_host_stim = None
                     for who_s in targets:
                         recent_heroine_stim.pop(who_s, None)
@@ -4467,7 +4552,7 @@ def action_facts(messages, active_cast, *, player_input='', beat_boundaries=None
             for by, who, part, zone, stim, rank in _contact_details(action_text,acting,cast):
                 prior_actor, prior_owner = by, who
                 region_key = next((cid for cid,pattern in _CUE_PARTS.items() if re.fullmatch(pattern,part)),part)
-                key = (by,who,region_key,stim, bool(re.search('内射|外射|射进|射在',clause)))
+                key = (by,who,region_key,stim, bool(re.search('内射|中出|外射|射进|射入|射在|射满|灌进|灌入|灌满|倾泻进|倾泻入',clause)))
                 outcome = 'blocked' if who in stopped else 'confirmed'
                 if by == _HOST and any(who in people and (not parts or part in parts) for people,parts in exclusions):
                     outcome = 'conflict'
@@ -4695,7 +4780,7 @@ def record_body_feedback(state, memory, messages, facts, cast, day, turn, *, def
     """Use public words by the participant. Keep at most two short references per zone."""
     intl = state['intimate']
     book = intl['body_feedback']
-    stopped = {r['heroine'] for r in facts if is_hard_stop(r)}
+    stopped = {r['heroine'] for r in facts if is_terminating_stop(r)}
     deferred_ops = []
     deferred_accepts = []
     _bf_disqualify_re = re.compile(r'转述|听说|如果|假如|要是|曾经|昨天|说过|台词|以为|她说|他说')
@@ -7538,7 +7623,7 @@ def process_affection_system(
                     _matrix = (1, 2, 4, 6)
                 _lvl = c_lvl
                 if _lvl == 4 and _cur_round and any(
-                        _event_tag('SHAME_04') in (e.get('tags') or []) and int(e.get('round') or 0) > _cur_round - 2
+                        _event_tag('SHAME_04') in (e.get('tags') or []) and (_cur_round - 2 < int(e.get('round') or 0) <= _cur_round)
                         for e in _hist):
                     _lvl = 3
                     _append_calc_note(calc_notes_out, 'affection', char_name,
@@ -7639,7 +7724,7 @@ def process_affection_system(
         explicit_neg_merged = False
         _aff02_cool = bool(
             _cur_round and aff02_tag in a_tags
-            and any(int(e.get('round') or 0) > _cur_round - 3 and aff02_tag in (e.get('tags') or []) for e in _hist)
+            and any((_cur_round - 3 < int(e.get('round') or 0) <= _cur_round) and aff02_tag in (e.get('tags') or []) for e in _hist)
         )
         if aff02_tag in a_tags:
             if _aff02_cool:
@@ -7648,6 +7733,32 @@ def process_affection_system(
                                   f'{char_name} 强逼胁迫 3 回合冷却：本轮降为「阻止侵犯_成功」档 {aff02_drop}', 'info')
             else:
                 aff02_drop = -aff02_base
+                # 催情催化 L2/L3、商业杠杆或私密把柄允许缓和强压好感损耗（保底 -2），防止高价道具被合并覆写归零
+                if buff_lv >= 3:
+                    mit_a2 = -max(2, int(round(abs(aff02_drop) * 0.50)))
+                    if mit_a2 > aff02_drop:
+                        _append_calc_note(calc_notes_out, 'affection', char_name,
+                                          f'{char_name} 官能L3强效催化：缓和强压好感损耗({aff02_drop}→{mit_a2})', 'positive')
+                        aff02_drop = mit_a2
+                elif buff_lv == 2:
+                    mit_a2 = -max(2, int(round(abs(aff02_drop) * 0.625)))
+                    if mit_a2 > aff02_drop:
+                        _append_calc_note(calc_notes_out, 'affection', char_name,
+                                          f'{char_name} 官能L2催化：缓和强压好感损耗({aff02_drop}→{mit_a2})', 'positive')
+                        aff02_drop = mit_a2
+                if (business_leverage or _event_tag('SHAME_20') in s_tags) and aff02_drop < -2:
+                    mit_a2_ext = -max(2, int(abs(aff02_drop) / 2))
+                    if mit_a2_ext > aff02_drop:
+                        if business_leverage and leverage_meta is not None and not leverage_meta.get('applied'):
+                            leverage_meta['applied'] = True
+                            leverage_meta.setdefault('targets', []).append({
+                                'target': char_name,
+                                'before_drop': aff02_drop,
+                                'after_drop': mit_a2_ext,
+                            })
+                        _append_calc_note(calc_notes_out, 'affection', char_name,
+                                          f'{char_name} 把柄/杠杆压制：进一步缓和强压好感损耗({aff02_drop}→{mit_a2_ext})', 'positive')
+                        aff02_drop = mit_a2_ext
             violation_drop = min(violation_drop, aff02_drop)
             explicit_neg_merged = True
         elif aff01_tag in a_tags:
@@ -7669,9 +7780,9 @@ def process_affection_system(
                                   f'{char_name} 单轮好感损失上限 {abs(loss_cap)} 触发：{violation_drop} → {loss_cap}', 'info')
                 violation_drop = loss_cap
 
-        # P1：3 回合窗口 ≤10（同一女主，含本轮；借 aff_hist 记账）
+        # P1：3 回合窗口 ≤10（同一女主，含本轮；借 aff_hist 记账，补上界防旧档高回合锁死）
         if violation_drop < 0 and _hist and _cur_round:
-            _used = sum(min(0, int(e.get('delta') or 0)) for e in _hist if int(e.get('round') or 0) > _cur_round - 3)
+            _used = sum(min(0, int(e.get('delta') or 0)) for e in _hist if (_cur_round - 3 < int(e.get('round') or 0) <= _cur_round))
             _allow = max(0, 10 + _used)
             if violation_drop < -_allow:
                 _prev_lost = -_used if _used < 0 else 0
@@ -7790,15 +7901,91 @@ def pregnancy_roll(seed, who, turn, seq):
     return random.Random(f'{seed}/{who}/{turn}/{seq}').randint(1, 100)
 
 
+_INTERNAL_RELEASE_EXCLUDE_RE = re.compile(
+    r'外射|口爆|'
+    r'(?:射进|射入|射在|射满|灌进|灌入|灌满|倾泻进|倾泻入|注入|涌入)[^\n，,。！？]{0,12}'
+    r'(?:口|嘴|喉|唇|套|避孕套|体外|外面|脸|腿|腹|胸|乳|臀|背|手|袜|裙|脚|足)'
+)
+_INTERNAL_RELEASE_HIT_RE = re.compile(
+    r'内射|中出|'
+    r'(?:射进|射入|射在|射满|灌进|灌入|灌满|倾泻进|倾泻入|注入|涌入)[^\n，,。！？；;]{0,18}(?:子宫|花心|花穴|花径|小穴|穴口|穴内|穴里|穴心|宫口|嫩逼|骚逼|蜜穴|肉穴|淫穴|骚穴)|'
+    r'(?:精液|浓精|白浊|精关|浊液|浊流|精水|肉棒|龟头|鸡巴|柱身|最后一滴)[^\n。！？]{0,24}(?:射进|射入|射在|射满|灌进|灌入|灌满|倾泻进|倾泻入|注入|涌入)[^\n，,。！？；;]{0,18}(?:体内|深处|里面|里头|泥泞)|'
+    r'(?:射进|射入|射在|射满)[^\n，,。！？；;]{0,10}(?:她|沈知韫|知韫|苏婉青|婉青|徐念薇|念薇|女人|母亲|妈|大嫂|嫂子|二姐)[^\n，,。！？；;]{0,8}(?:体内|深处|里面|里头)'
+)
+
+
 def internal_release(row):
     ev = row['evidence']
     return (release_fact(row) and row.get('stim') == 'core'
-            and not re.search(r'外射|射进.{0,4}(?:口|嘴|套)|射在.{0,4}(?:体外|脸|腿|腹|胸|乳|臀|背|手|袜|裙)', ev)
-            and bool(re.search(
-                r'内射|射进.{0,8}(?:体内|深处|里面|子宫|花心|宫口)|射在.{0,6}(?:体内|深处|子宫|花心|宫口)|'
-                r'(?:灌进|灌入|灌满|射满|倾泻进|注入|涌入)[^\n。！？]{0,10}(?:体内|深处|里面|子宫|花心|花穴|小穴|宫口|嫩逼)',
-                ev,
-            )))
+            and not _INTERNAL_RELEASE_EXCLUDE_RE.search(ev)
+            and bool(_INTERNAL_RELEASE_HIT_RE.search(ev)))
+
+
+def prose_has_internal_release(messages, target, *, facts=None, quote='', active_cast=None):
+    """Sentence-level fallback corroboration for genuine internal release in visible prose (strips dialogue/quotes/subtext, enforces negation/external/oral exclusion and multi-heroine owner tracking)."""
+    if target not in save_store.HEROINES:
+        return False
+    if any(r.get('kind') == 'touch' and r.get('heroine') == target and internal_release(r) for r in (facts or ())):
+        return True
+    cast_h = [h for h in (active_cast or save_store.HEROINES) if h in save_store.HEROINES]
+    multi_h = len(cast_h) >= 2
+    other_heroines = [h for h in save_store.HEROINES if h != target]
+    t_short = target[1:]
+
+    def _strip_quotes(raw_txt):
+        s0 = re.sub(r'｛([^｜｝]*)｜[^｝]*｝', r'\1', str(raw_txt or ''))
+        return re.sub(r'“[^”]*”|「[^」]*」|『[^』]*』|"[^"]*"', ' ', s0)
+
+    def _sent_mentions_heroines(sent_txt):
+        found = []
+        for h in save_store.HEROINES:
+            if h in sent_txt or h[1:] in sent_txt:
+                found.append(h)
+        return found
+
+    candidates = []
+    prior_owner = ''
+    for m in (messages or ()):
+        if not isinstance(m, dict) or m.get('kind') not in ('narration', 'action'):
+            continue
+        spk = str(m.get('speaker') or '')
+        if spk in save_store.HEROINES:
+            prior_owner = spk
+        cleaned = _strip_quotes(m.get('text') or '')
+        for sent in re.split(r'[。！？\n]+', cleaned):
+            s = sent.strip()
+            if not s:
+                continue
+            mentioned = _sent_mentions_heroines(s)
+            if len(mentioned) == 1:
+                prior_owner = mentioned[0]
+            candidates.append((s, spk, mentioned, prior_owner))
+    if quote and not messages:
+        q_clean = _strip_quotes(quote)
+        for sent in re.split(r'[。！？\n]+', q_clean):
+            s = sent.strip()
+            if s:
+                mentioned = _sent_mentions_heroines(s)
+                candidates.append((s, '', mentioned, mentioned[0] if len(mentioned) == 1 else ''))
+
+    for s, spk, mentioned, owner_ctx in candidates:
+        if not _INTERNAL_RELEASE_HIT_RE.search(s):
+            continue
+        if _INTERNAL_RELEASE_EXCLUDE_RE.search(s):
+            continue
+        s_clean = _PEAK_HARMLESS_MOD_RE.sub('', s)
+        if _HOST_RELEASE_NEG_RE.search(s_clean) or _HOST_RELEASE_NON_MALE_RE.search(s_clean):
+            continue
+        if re.search(r'如果|假如|假设|要是|回忆|昨天|上次|当年|梦里|想象|打算|准备|计划|想要|想射|说要|[？?]', s_clean):
+            continue
+        has_target_explicit = (target in s or t_short in s or spk == target)
+        has_other_explicit = any((oh in s or oh[1:] in s) for oh in other_heroines)
+        if has_other_explicit and not has_target_explicit:
+            continue
+        if multi_h and not has_target_explicit and owner_ctx != target:
+            continue
+        return True
+    return False
 
 
 _COCOON_BUFF_RE = re.compile(r'无形薄茧|薄茧|生机.*截留|避孕')
@@ -7860,7 +8047,7 @@ def has_active_red_ginseng_buff(state_or_buffs, heroine=None):
     return False
 
 
-def release_measures(facts, *, state=None):
+def release_measures(facts, *, state=None, messages=None, active_cast=None):
     # One physical event can produce several region facts and both first/regular tags.
     result, seen = {}, set()
     for r in facts:
@@ -7876,6 +8063,17 @@ def release_measures(facts, *, state=None):
                                and not re.search('破裂|破了|失效|脱落|摘下|取下', text))
         buff_protected = has_active_cocoon_buff(state, h) if state is not None else False
         result.setdefault(h, []).append(bool(prose_protected or buff_protected))
+    if messages:
+        cast_cands = [h for h in (active_cast or save_store.HEROINES) if h in save_store.HEROINES and h not in result]
+        vis_all = '\n'.join(str(m.get('text') or '') for m in messages if isinstance(m, dict) and m.get('kind') in ('narration', 'action'))
+        prose_prot_all = bool(
+            re.search('戴着套|戴好(?:了)?避孕套|全程戴套|已采取避孕措施|避孕措施生效|薄茧生效|生机已截留', vis_all)
+            and not re.search('破裂|破了|失效|脱落|摘下|取下', vis_all)
+        )
+        for h in cast_cands:
+            if prose_has_internal_release(messages, h, facts=facts, active_cast=active_cast):
+                buff_protected = has_active_cocoon_buff(state, h) if state is not None else False
+                result.setdefault(h, []).append(bool(prose_prot_all or buff_protected))
     return result
 
 
@@ -12256,13 +12454,13 @@ def release_fact(row):
     clean_t = _PEAK_HARMLESS_MOD_RE.sub('', text)
     return bool(row['kind']=='touch' and row['result']=='confirmed' and row.get('eligible',True)
                 and row.get('stim') in ('core','service','external') and not _NOT_FACT.search(clean_t)
-                and not re.search(r'忍住(?:没|不|了)?|没(?:有)?(?:射|释放|内射|外射|口爆|灌进|灌入|灌满|注入)|未(?:射|释放|内射|外射|口爆|灌进|灌入|灌满|注入)|不(?:射|释放|内射|外射|口爆|灌进|灌入|灌满|注入)|将要|差点|险些|快要|准备|之前|即将|想要|差一|避免', clean_t)
+                and not re.search(r'忍住(?:没|不|了)?|没(?:有)?(?:射|释放|内射|中出|外射|口爆|灌进|灌入|灌满|注入)|未(?:射|释放|内射|中出|外射|口爆|灌进|灌入|灌满|注入)|不(?:射|释放|内射|中出|外射|口爆|灌进|灌入|灌满|注入)|将要|差点|险些|快要|准备|之前|即将|想要|差一|避免', clean_t)
                 and (
                     bool(_MALE_EXTERNAL_RELEASE_RE.search(text))
                     or bool(re.search(
-                        r'内射|外射|口爆|射出|射进|射在|喷洒在|喷射|激射|浇在|浇洒在|洒在|泼洒在|溅洒在|射满|释放了|'
-                        r'(?:灌进|灌入|灌满|倾泻进|注入|涌入)[^\n。！？]{0,10}(?:体内|深处|里面|子宫|花心|花穴|小穴|宫口|嫩逼|口腔|口中|嘴里|喉咙)|'
-                        r'(?:精液|白浊|滚烫热流|浓精)[^\n。！？]{0,8}(?:喷涌|喷射|射出|倾泻|涌入|灌进|灌满|尽数)',
+                        r'内射|中出|外射|口爆|射出|射进|射入|射在|喷洒在|喷射|激射|浇在|浇洒在|洒在|泼洒在|溅洒在|射满|释放了|'
+                        r'(?:灌进|灌入|灌满|倾泻进|倾泻入|注入|涌入)[^\n。！？]{0,18}(?:体内|深处|里面|里头|子宫|花心|花穴|花径|小穴|穴口|穴内|穴里|穴心|宫口|嫩逼|骚逼|蜜穴|肉穴|淫穴|泥泞|口腔|口中|嘴里|喉咙)|'
+                        r'(?:精液|白浊|滚烫热流|滚烫浊液|炽热浊流|浓精)[^\n。！？]{0,14}(?:喷涌|喷射|射出|射入|射进|倾泻|涌入|灌进|灌入|灌满|尽数)',
                         text,
                     ))
                 ))
@@ -12574,7 +12772,7 @@ def advance_intimate_state(state, events, *, scene_state=None, active_cast=None,
         for row in facts:
             if row['kind']=='touch':
                 row['eligible'] = permitted_contact(row,category,was_scene_active)
-    stopped = {r['heroine'] for r in facts if is_hard_stop(r)}
+    stopped = {r['heroine'] for r in facts if is_terminating_stop(r)}
     current_room = set(active_cast if active_cast is not None else intl.get('present_actors') or ())
     if interruption is None:
         interruption = interrupt_facts(intl,current_room,[dict(kind='narration',text=prose_text or '')],facts,location_changed,(scene_state or {}).get('sub_location'))
@@ -12785,7 +12983,7 @@ def advance_intimate_state(state, events, *, scene_state=None, active_cast=None,
     ss_host_release = bool(ss.get('host_release') is True)
     _hard_stops_rel = [
         r for r in (facts or ())
-        if is_hard_stop(r) and r.get('occurred')
+        if is_terminating_stop(r) and r.get('occurred')
     ]
     _rel_ev_indices = [
         r['message_index'] for r in touches
@@ -13335,9 +13533,11 @@ def advance_intimate_state(state, events, *, scene_state=None, active_cast=None,
         elif any(r['heroine']==who and r.get('eligible') and r['occurred'] and (r.get('stim') or r.get('zone'))
                  and (plan['round']!=state['runtime'].get('action_index') or r['message_index']>plan['message_index']) for r in touches):
             plan['practiced'] = True
-    participants_now = {r['heroine'] for r in touches if r.get('eligible',True) and (r.get('zone') or r.get('stim') or r['heroine'] in heroine_c_intensity)} & current_room
+    participants_now = ({r['heroine'] for r in touches if r.get('eligible',True) and (r.get('zone') or r.get('stim') or r['heroine'] in heroine_c_intensity)} & current_room) - stopped
     space_requested = any(r['kind']=='rupture' and r.get('topic')=='空间' for r in facts)
-    ended = bool(stopped or space_requested or sleep_kind!='none' or location_changed or interruption or ss.get('intimate_active') is False)
+    _player_global_stop = any(is_terminating_stop(r) and (r.get('player_pause') or r.get('message_index') is None) for r in facts)
+    global_ended = bool(_player_global_stop or space_requested or sleep_kind!='none' or location_changed or interruption or ss.get('intimate_active') is False)
+    ended = bool(global_ended or (bool(stopped) and not participants_now))
     _b_non_intimate_only = (
         str(category or '').upper() == 'B'
         and not was_scene_active
@@ -13633,8 +13833,6 @@ def advance_intimate_state(state, events, *, scene_state=None, active_cast=None,
                     )
                     if not protected_now:
                         fertile_risk_ac_bonus[hname] = 12
-                        ctrl_f = intl.setdefault('control', dict(save_store.DEFAULT_HEROINE_CONTROL))
-                        ctrl_f[hname] = max(-100, min(100, int(ctrl_f.get(hname, save_store.DEFAULT_HEROINE_CONTROL.get(hname, -30)) or 0) + 3))
                         _append_calc_note(calc_notes_out, 'physiology', hname, f'{hname} 🔥 排卵期无护中出：禁忌压迫感拉满（瞬羞+12、主导+3）', 'milestone')
         wet_facts = wet_cloth_facts(facts,hname)
         att_slot = attire_map[hname]
@@ -13993,7 +14191,18 @@ def advance_intimate_state(state, events, *, scene_state=None, active_cast=None,
     if vig_caught_hit:
         charm_penalty += 2
         charm_penalty_reasons.append('目击实锤失态')
-    if shame_backlash_hit:
+    _uncontrolled_backlash_hit = False
+    for _bh_c in save_store.HEROINES:
+        _st_bh = set(shame_ev.get(_bh_c) or ())
+        if _event_tag('SHAME_09') in _st_bh:
+            _uncontrolled_backlash_hit = True
+            break
+        if _event_tag('SHAME_14') in _st_bh:
+            _same_h_dom = (_event_tag('DS_17') in set(ds_ev.get(_bh_c) or ())) or bool(_st_bh & creampie_tags)
+            if not _same_h_dom:
+                _uncontrolled_backlash_hit = True
+                break
+    if _uncontrolled_backlash_hit:
         charm_penalty += 1
         charm_penalty_reasons.append('防线反噬失控')
     if sleep_kind == 'collapse':
@@ -14975,10 +15184,42 @@ def advance_intimate_state(state, events, *, scene_state=None, active_cast=None,
             if int(_ow_p_c.get('羞耻', 100) or 0) < 75 or int(_ow_p_c.get('堕落', 0) or 0) >= 15:
                 pos_d += 2
                 _append_calc_note(calc_notes_out, 'control', hname, f'{hname} 贴身珍藏把柄施压：权力天平主导 +2', 'positive')
+        _climax_ctrl_paid = False
         if (safe_ctrl_erotic and hname in climax_h_set and hname not in ruined_climax_set
                 and int((panels_now.get(hname) or {}).get('堕落', 0) or 0) >= 60):
             pos_d += 2
+            _climax_ctrl_paid = True
             _append_calc_note(calc_notes_out, 'control', hname, f'{hname} 深沉堕落合意绝顶：权力天平主导 +2', 'positive')
+        _priv_ctrl_room = intl.get('privacy') in ('locked_private', 'thin_wall', 'under_cover')
+        _non_dom_lock_shame = {_event_tag('SHAME_09'), _event_tag('SHAME_11'), _event_tag('SHAME_12'), _event_tag('SHAME_13')}
+        _dom_eligible_now = bool(
+            _priv_ctrl_room
+            and hname not in stopped
+            and not global_ended
+            and not bool(h_s_tags & _non_dom_lock_shame)
+        )
+        _priv_dom_succeeded = bool(
+            _dom_eligible_now
+            and (
+                hname in climax_h_set
+                or bool(h_s_tags & creampie_tags)
+                or heroine_c_intensity.get(hname) == 'heavy'
+            )
+        )
+        if _dom_eligible_now:
+            if fertile_risk_ac_bonus.get(hname):
+                pos_d += 3
+            elif bool(h_s_tags & creampie_tags):
+                pos_d += 3
+                _append_calc_note(calc_notes_out, 'control', hname, f'{hname} 私密破界内射既成事实：权力天平主导 +3', 'positive')
+            if hname in climax_h_set and hname not in ruined_climax_set and not _climax_ctrl_paid:
+                pos_d += 2
+                _append_calc_note(calc_notes_out, 'control', hname, f'{hname} 私密绝顶失守：权力天平主导 +2', 'positive')
+            if _event_tag('DEPRAVITY_07') in set(((events or {}).get('depravity_events') or {}).get(hname) or ()):
+                pos_d += 2
+                _append_calc_note(calc_notes_out, 'control', hname, f'{hname} 事后掩痕背德共谋：权力天平主导 +2', 'positive')
+        elif fertile_risk_ac_bonus.get(hname) and hname not in stopped and not global_ended:
+            pos_d += 3
         oe_ctrl_bonus = int((HEROINE_PHYS_PROFILE.get(hname) or {}).get('over_edge_control_bonus') or 0)
         if hname in ruined_climax_set and hname not in stopped:
             ruined_ctrl = 3 + oe_ctrl_bonus
@@ -14993,11 +15234,13 @@ def advance_intimate_state(state, events, *, scene_state=None, active_cast=None,
         if (hname in endurance_dom_heroines and safe_ctrl_erotic):
             pos_d += 2
             _append_calc_note(calc_notes_out, 'control', hname, f'{hname} 连续释放持久续航震撼：权力天平主导 +2', 'positive')
-        if aff02_ctrl in h_a_tags:
+        if aff02_ctrl in h_a_tags and not _priv_dom_succeeded:
             neg_d += 12
         elif aff01_ctrl in h_a_tags:
             neg_d += 8
-        if bool(h_s_tags & charm_backlash_shame_tags):
+        if _event_tag('SHAME_09') in h_s_tags:
+            neg_d += 10
+        elif _event_tag('SHAME_14') in h_s_tags and not _priv_dom_succeeded:
             neg_d += 10
         if vig_caught_hit or charm_penalty > 0:
             neg_d += 8

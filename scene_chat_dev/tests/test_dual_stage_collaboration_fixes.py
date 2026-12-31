@@ -747,15 +747,27 @@ class TestDualStageCollaborationFixes(unittest.TestCase):
         self.assertTrue(any(f['kind'] == 'touch' and f['message_index'] == 0 and f['result'] == 'confirmed' for f in f_h2), f_h2)
         self.assertTrue(any(f['kind'] == 'touch' and f['message_index'] == 2 and f['result'] == 'blocked' for f in f_h2), f_h2)
 
-        # H3: coercive crying/struggle & multi-heroine cross-bleed MUST NOT downgrade to soft_coy_stop
+        # H3: coercive crying/struggle MUST NOT downgrade to soft_coy_stop;
+        # physical facts that genuinely occurred under ongoing pressure stay confirmed with resisted_ongoing=True,
+        # while physical break-away (推开退到门边) still blocks subsequent touches.
         msgs_coerce = [
             {'kind': 'dialogue', 'speaker': '沈知韫', 'text': '[whimper, sobbing] 停下……不要了……太深了，求你停下来！'},
             {'kind': 'action', 'speaker': '沈知韫', 'text': '沈知韫哭着挣扎无果，被你强行按住持续顶撞。'},
             {'kind': 'action', 'speaker': '徐志北', 'text': '你不顾她的哭喊强行揉捏沈知韫的乳房顶入小穴。'},
         ]
         f_coerce = ic.action_facts(msgs_coerce, ['沈知韫'], intimate_hint=True)
-        self.assertTrue(any(ic.is_hard_stop(f) for f in f_coerce), f_coerce)
-        self.assertTrue(any(f['kind'] == 'touch' and f['message_index'] == 2 and f['result'] == 'blocked' for f in f_coerce), f_coerce)
+        self.assertTrue(any(ic.is_hard_stop(f) and f.get('resisted_ongoing') for f in f_coerce), f_coerce)
+        self.assertFalse(any(f.get('soft_coy_stop') for f in f_coerce), f_coerce)
+        self.assertTrue(any(f['kind'] == 'touch' and f['message_index'] == 2 and f['result'] == 'confirmed' for f in f_coerce), f_coerce)
+
+        msgs_coerce_break = [
+            {'kind': 'dialogue', 'speaker': '沈知韫', 'text': '[whimper, sobbing] 停下……不要了，放开我！'},
+            {'kind': 'action', 'speaker': '沈知韫', 'text': '沈知韫一把推开你起身退到门边冷声喝止。'},
+            {'kind': 'action', 'speaker': '徐志北', 'text': '你仍强行揉捏沈知韫的乳房。'},
+        ]
+        f_cbreak = ic.action_facts(msgs_coerce_break, ['沈知韫'], intimate_hint=True)
+        self.assertTrue(any(ic.is_terminating_stop(f) for f in f_cbreak), f_cbreak)
+        self.assertTrue(any(f['kind'] == 'touch' and f['message_index'] == 2 and f['result'] == 'blocked' for f in f_cbreak), f_cbreak)
 
         msgs_cross = [
             {'kind': 'dialogue', 'speaker': '沈知韫', 'text': '受不了了，停下来吧，别再碰！'},

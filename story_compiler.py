@@ -1839,30 +1839,42 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
             if _rel_qual:
                 core_parts.append('，'.join(_rel_qual))
         if not remote and (resentment >= 30 or (shift_kind == 'true_friction' and aff_trend < 0)):
+            _in_intl_res_sc = bool(intl.get('scene_active'))
+            _zlv_res_sc = ic.collect_sensual_zone_level(state, location=cur_loc_brief, sub_location=cur_sub_brief) if hasattr(ic, 'collect_sensual_zone_level') else 0
+            _al_res_sc, _ = ic.collect_passive_aura_map(state, active_cast=[name], location=cur_loc_brief, sub_location=cur_sub_brief) if hasattr(ic, 'collect_passive_aura_map') else ({}, {})
+            _sens_res_sc = ic._sensual_buff_level(buff_map.get(name, []), aroma_active=_al_res_sc.get(name, 0), zone_level=_zlv_res_sc) >= 2 if hasattr(ic, '_sensual_buff_level') else False
+            _taboo_contrast_sc = bool(_in_intl_res_sc or _sens_res_sc or dep >= 45 or (dep >= 15 and priv_now != 'open_public'))
             if resentment >= 55:
-                _deep_res_line = {
-                    '沈知韫': '上次结算：她拒绝或叫停后关系受损，防备高、短期难修复——沈董已彻底冷封母职威严与距离，先停手道歉，未得明确应允前勿写成她主动迎合',
-                    '苏婉青': '上次结算：她拒绝或叫停后关系受损，防备高、短期难修复——她受惊委屈、紧攥婚戒闭门防备，先停手道歉，未得明确应允前勿写成她主动迎合',
-                    '徐念薇': '上次结算：她拒绝或叫停后关系受损，防备高、短期难修复——她彻底拉回冰冷抽离的洁癖防线、字句带刺，先停手道歉，未得明确应允前勿写成她主动迎合',
-                }.get(name, '上次结算：她拒绝或叫停后关系受损，防备高、短期难修复；先停手道歉，未得明确应允前勿写成她主动迎合')
+                if _taboo_contrast_sc:
+                    _deep_res_line = {
+                        '沈知韫': '【羞愤抗拒×躯体失守】她心底积怨甚深、嘴上仍端着冷艳董事长与生母的刺骨寒意与责骂，但在私密贴近、催情余韵或把柄压迫下，发烫发软的熟美身躯与怕穿帮的顾虑却不断拖住她的理智，宜写出强烈屈辱拉扯与失控反差',
+                        '苏婉青': '【羞愤抗拒×躯体失守】她心头委屈戒备极重、咬唇紧守大嫂分寸不肯松口示爱，可私密贴近与情潮催化下软绵身段与轻颤呼吸已先一步背叛理智，宜写出泪意推拒与无力承接的背德张力',
+                        '徐念薇': '【羞愤抗拒×躯体失守】她黑眸冷刺满怀自厌与防备、言辞锋利疏离，却在逼近压迫或感官燥热中压不住冷白躯体的细密战栗与微红眼尾，宜写出清醒冷拒与生理失守的锋利反差',
+                    }.get(name, '【羞愤抗拒×躯体失守】她心底积怨甚深、言语冷硬推拒，但在私密贴近与情潮压迫下躯体反应却难以自控，宜写出强烈背德反差')
+                else:
+                    _deep_res_line = {
+                        '沈知韫': '先前摩擦令她积怨甚深，此刻以董事长与生母的冷峻威严筑起高墙、神色疏离审视；言辞带着压怒与防备，需凭强势博弈、把柄拿捏、催情试探或耐心周旋破局',
+                        '苏婉青': '先前摩擦令她心存委屈与戒备，此刻紧守大嫂礼数刻意拉开距离、神色局促躲闪；若继续逼近易激出羞慌抗拒，顺着安抚或趁隙试探皆有不同张力',
+                        '徐念薇': '先前摩擦令她拉回冰冷抽离的洁癖防线、字句带刺防备；表面冷静拒人千里，实则对你的举动高度警觉',
+                    }.get(name, '先前摩擦令她防备较深、神色冷峻疏离，对突兀靠近会显出明显抵触与警觉')
                 core_parts.append(_deep_res_line)
             elif resentment >= 30:
-                if dep >= 45:
+                if _taboo_contrast_sc:
                     _betray_line = {
-                        '沈知韫': '【带怨沉沦·躯体叛变】上次结算：她叫停或拒绝后关系受损、心底冰冷记仇绝不示爱讨好，却在私密贴近压迫下难以抑制已被彻底驯熟的高挑身躯先一步发烫泛潮，须写出冷艳上位者嘴硬压怒与躯体背叛的屈辱背德反差',
-                        '苏婉青': '【带怨沉沦·躯体叛变】上次结算：她叫停或拒绝后关系受损、心头委屈戒备绝不交心，偏偏被你驯熟的软糯身段一经近身试探便抢先发软泛潮，须写出咬唇记仇与止不住轻颤失守的羞耻反差',
-                        '徐念薇': '【带怨沉沦·躯体叛变】上次结算：她叫停或拒绝后关系受损、黑眸清醒冷刺满心自厌，然而冷白敏感躯体仍会背叛理智泛起灼红战栗，须写出嘴上冷斥与身下失控的锋利背德反差',
-                    }.get(name, '【带怨沉沦·躯体叛变】她心底仍存显性裂痕绝不示爱讨好，私密贴近时被驯服的躯体却先于理智发烫失守')
+                        '沈知韫': '【带怨沉沦·躯体叛变】她心底记仇冷硬绝不示爱讨好，却在私密贴近压迫或催情燥热下难以抑制高挑身躯先一步发烫泛潮，须写出冷艳上位者嘴硬压怒与躯体背叛的屈辱背德反差',
+                        '苏婉青': '【带怨沉沦·躯体叛变】她心头委屈戒备绝不轻易交心，偏偏软糯身段一经近身试探便抢先发软泛潮，须写出咬唇记仇与止不住轻颤失守的羞耻反差',
+                        '徐念薇': '【带怨沉沦·躯体叛变】她黑眸清醒冷刺满心自厌，然而冷白敏感躯体仍会背叛理智泛起灼红战栗，须写出嘴上冷斥与身下失控的锋利背德反差',
+                    }.get(name, '【带怨沉沦·躯体叛变】她心底仍存裂痕绝不示爱讨好，私密贴近时躯体却先于理智发烫失守')
                     core_parts.append(_betray_line)
                 else:
                     _rift_line = {
-                        '沈知韫': '上次结算：她叫停或拒绝后关系受损，防备高、可修复——她正以董事长与生母的冷峻姿态收紧分寸；停手安抚可开始修复，未得明确应允前勿写成她主动迎合',
-                        '苏婉青': '上次结算：她叫停或拒绝后关系受损，防备高、可修复——她心存委屈、下意识借婚戒与大嫂礼数拉远距离；停手安抚可开始修复，未得明确应允前勿写成她主动迎合',
-                        '徐念薇': '上次结算：她叫停或拒绝后关系受损，防备高、可修复——她眼神清醒带刺、把你挡在安全距离外；停手安抚可开始修复，未得明确应允前勿写成她主动迎合',
-                    }.get(name, '上次结算：她叫停或拒绝后关系受损，防备高、可修复；停手安抚可开始修复，未得明确应允前勿写成她主动迎合')
+                        '沈知韫': '先前摩擦余波未散，她正以董事长与生母的冷峻姿态收紧分寸、言辞带着审视与防备',
+                        '苏婉青': '先前摩擦令她心存委屈、下意识借婚戒与大嫂礼数拉远距离，眼神略带躲闪防备',
+                        '徐念薇': '先前摩擦令她眼神清醒带刺、刻意把你挡在安全距离外，警惕着下一步试探',
+                    }.get(name, '先前摩擦令她保持防备与距离感，对继续试探会有所抵触')
                     core_parts.append(_rift_line)
             else:
-                core_parts.append('上次结算：关系受损但可修复；停手安抚可进入修复，未得明确应允前勿写成她主动迎合')
+                core_parts.append('近期略有摩擦，她心防微紧、言行留着几分审视与克制')
         _ms_sc_slot = (((state or {}).get('micro_states') or {}).get(name) or {}) if isinstance((state or {}).get('micro_states'), dict) else {}
         _cd_sc_now = bool(_ms_sc_slot.get('confusion_debt')) or (shift_kind == 'coy_fluster')
         _rec_sc_now = max(0, _safe_int(mind_slot.get('recover_left'), 0))
