@@ -228,4 +228,12 @@ class DailyStaminaPacingChecks(unittest.TestCase):
   # Intimate discount A=1, no daytime hourly recovery -> 82 - 1 = 81
   self.assertEqual(h.energy(),81)
 
+ def test_overnight_evidence_accepts_deep_sleep_and_wake_wording(self):
+  msgs=[{'kind':'action','speaker':'徐志北','text':'你抬手按熄床头最后那盏微黄小灯，顺势滑进烘得暖烘烘的鹅绒被里，舒展四肢将整具身子彻底放松下来。暖意裹住微酸的肩腿，紧绷了一整天的神经终于彻底松懈，呼吸很快变得绵长均匀，沉沉坠入了黑甜无梦的深眠。'},
+        {'kind':'action','speaker':'徐志北','text':'你在被窝里缓缓睁开眼，睡前那股沉重的疲乏早已褪得干干净净。'}]
+  self.assertTrue(sp._rest_evidence(msgs,'沉沉坠入了黑甜无梦的深眠',sp._SLEEP))
+  self.assertTrue(sp._rest_evidence(msgs,'你在被窝里缓缓睁开眼',sp._SLEEP))
+  neg=[{'kind':'action','speaker':'徐志北','text':'你翻来覆去，始终没有坠入深眠。'}]
+  self.assertFalse(sp._rest_evidence(neg,'始终没有坠入深眠',sp._SLEEP))
+
 if __name__=='__main__':unittest.main()
