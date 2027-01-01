@@ -909,6 +909,79 @@ class TestDualStageCollaborationFixes(unittest.TestCase):
         explain_prose = '由于本轮缺少可见正文依据，不能提供额外数值事件，本轮不能继续结算。'
         self.assertNotIn('判定=likely_refusal', worker._diagnose_json_failure(explain_prose, explain_prose))
 
+    def test_stamina_zero_residual_peak_and_retryable_boundary(self):
+        # 1. Withdrawal / residual fluid ('刚泄出的清亮爱液') must NOT trigger a new peak fact,
+        # while a genuine new climax after earlier afterglow still triggers peak.
+        withdraw_msgs = [
+            {
+                'kind': 'action',
+                'speaker': '徐志北',
+                'text': '你缓缓将柱身抽出，堵在宫口深处的白浊顿失阻拦，混着她刚泄出的清亮爱液咕嘟一声涌溢出来，沿着大腿内侧滑落。',
+            },
+            {
+                'kind': 'action',
+                'speaker': '沈知韫',
+                'text': '方才高潮后的余韵让她双腿发软，闭眼靠在沙发垫上急促平复呼吸。',
+            },
+        ]
+        f_withdraw = ic.action_facts(withdraw_msgs, ['沈知韫'])
+        self.assertFalse(any(r.get('kind') == 'peak' and r.get('occurred') for r in f_withdraw), f_withdraw)
+
+        real_climax_msgs = [
+            {
+                'kind': 'action',
+                'speaker': '沈知韫',
+                'text': '方才高潮后的余韵还未散去，花心骤然一阵痉挛，她忍不住又迎来了剧烈的高潮痉挛。',
+            }
+        ]
+        f_climax = ic.action_facts(real_climax_msgs, ['沈知韫'])
+        self.assertTrue(any(r.get('kind') == 'peak' and r.get('occurred') for r in f_climax), f_climax)
+
+        # 2. check_load distinguishes Stage 1 prose load violations (non-retryable by Stage 2)
+        # from Stage 2 tag-only load violations (retryable by Stage 2).
+        panels_zero = {h: {'体力': 0 if h == '沈知韫' else 80} for h in ('沈知韫', '苏婉青', '徐念薇')}
+        clean_facts = ic.action_facts(withdraw_msgs, ['沈知韫'])
+        # Clean prose + clean tags at stamina 0 passes
+        sp.check_load(ic, panels_zero, clean_facts, {'shame_events': {}, 'ds_events': {'沈知韫': ['场景切换_欲望回落']}})
+
+        # Clean prose + Stage 2 over-tag -> retryable by Stage 2
+        with self.assertRaises(Exception) as ctx_tag:
+            sp.check_load(ic, panels_zero, clean_facts, {'shame_events': {'沈知韫': ['C烈度_轻度']}, 'ds_events': {}})
+        self.assertTrue(ir.is_settlement_retryable_error(str(ctx_tag.exception)), str(ctx_tag.exception))
+
+        # Stage 1 prose itself contains oral kiss at stamina 0 -> non-retryable by Stage 2
+        kiss_facts = ic.action_facts(
+            [{'kind': 'action', 'speaker': '徐志北', 'text': '你低头在她柔软唇瓣上轻轻落下一个短促的吻。'}],
+            ['沈知韫'],
+        )
+        with self.assertRaises(Exception) as ctx_prose:
+            sp.check_load(ic, panels_zero, kiss_facts, {'shame_events': {}, 'ds_events': {'沈知韫': ['场景切换_欲望回落']}})
+        self.assertFalse(ir.is_settlement_retryable_error(str(ctx_prose.exception)), str(ctx_prose.exception))
+
+        # 3. Multi-sentence player draft at stamina 0 with '吻她嘴唇一下' after a period is caught
+        # by check_proposal BEFORE Stage 1 runs, while pure withdrawal+care+rest draft passes.
+        st = save_store.default_state()
+        st['panels']['沈知韫']['体力'] = 0
+        st['presence']['徐志北'] = {'location': '徐家主宅', 'reason': '主宅书房'}
+        st['presence']['沈知韫'] = {'location': '徐家主宅', 'reason': '主宅书房'}
+        st['intimate']['present_actors'] = ['沈知韫']
+        st['intimate']['room_confirmed'] = True
+        with tempfile.TemporaryDirectory() as td:
+            tmp_dir = Path(td)
+            save_store.save_bundle(tmp_dir, st, save_store.default_layers(), save_store.default_recent())
+            files = {
+                save_store.SAVE_STATE_PATH: (tmp_dir / save_store.SAVE_STATE_PATH).read_bytes(),
+                save_store.MEMORY_STORE_PATH: (tmp_dir / save_store.MEMORY_STORE_PATH).read_bytes(),
+                save_store.RECENT_PLAYBACK_PATH: (tmp_dir / save_store.RECENT_PLAYBACK_PATH).read_bytes(),
+            }
+            bad_draft = '（抽出）随后帮她擦拭干净，穿上衣服。帮她调整姿势，让她歇一会，随后轻轻靠近她，吻她嘴唇一下。'
+            with self.assertRaises(Exception) as ctx_prop:
+                sp.check_proposal(ROOT, files, bad_draft)
+            self.assertIn('只保留无负荷相处、休息与照料', str(ctx_prop.exception))
+
+            ok_draft = '（抽出）随后帮她擦拭干净，穿上衣服。帮她调整姿势，让她歇一会，随后靠近书桌处理文件后回房整理。'
+            sp.check_proposal(ROOT, files, ok_draft)
+
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)

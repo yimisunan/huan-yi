@@ -5320,11 +5320,15 @@ def check_load(engine, panels, facts, grouped=None):
         own = [r for r in facts if r['heroine']==who and r['occurred']]
         tags = {t for g in ('shame_events','ds_events') for t in (grouped or {}).get(g,{}).get(who,())}
         touches = [r for r in own if r['kind']=='touch']
-        high = bool(tags & heavy or any(r['rank']>=3 for r in touches) or any(r['kind']=='peak' for r in own))
-        load = high or tags & light or any(r.get('zone') or r.get('stim') or r['rank']>=2 for r in touches)
+        high_facts = bool(any(r['rank']>=3 for r in touches) or any(r['kind']=='peak' for r in own))
+        load_facts = high_facts or any(r.get('zone') or r.get('stim') or r['rank']>=2 for r in touches)
+        high = high_facts or bool(tags & heavy)
+        load = load_facts or bool(tags & light) or high
         if high or (sta==0 and load):
             rule = '只保留无负荷相处、休息与照料' if sta==0 else '请改成轻负荷动作、换支点或休息'
-            raise rr.RoundError(f'{who}体力{sta}，{rule}。括号或补标签不能提高可承受负荷')
+            prose_violated = high_facts or (sta==0 and load_facts)
+            suffix = '（前台正文已越过体力负荷红线）' if (grouped is not None and prose_violated) else ''
+            raise rr.RoundError(f'{who}体力{sta}，{rule}。括号或补标签不能提高可承受负荷{suffix}')
 
 
 _LABOR = re.compile(r'搬(?:起|动|着|运|完|了)|扛(?:起|着|了)|抬(?:起|着|了).{0,6}(?:箱|桌|画框|行李)|负重|长跑|冲刺跑|剧烈运动|跑完.{0,4}公里')
@@ -5402,9 +5406,7 @@ def check_proposal(root, files, text):
     for who in workers:
         if st['panels'][who]['体力']<=15:
             raise rr.RoundError(f'{who}体力过低，请改成轻负荷动作或由你接手')
-    if not draft.startswith(('我','徐志北',*save_store.HEROINES)):
-        draft = '我' + draft
-    check_load(engine,st['panels'],engine.action_facts([dict(kind='narration',text=draft)],cast))
+    check_load(engine,st['panels'],engine.action_facts([dict(kind='action',speaker='徐志北',text=draft)],cast))
 
 
 def item_quote(root, files, item_id, quantity=1):
@@ -7742,6 +7744,9 @@ def _admit_tags(engine, tags, target, quote, facts, category, intimate, grade_ou
             eff_org_lim = ds_limit if tag in org_levels else limit
             _lit_clx_re = getattr(engine, '_LITERARY_CLIMAX_CUE_RE', None)
             _quote_no_mod = engine._PEAK_HARMLESS_MOD_RE.sub('', quote)
+            _peak_res_re = getattr(engine, '_PEAK_RESIDUAL_PHRASE_RE', None)
+            if _peak_res_re is not None:
+                _quote_no_mod = _peak_res_re.sub('', _quote_no_mod)
             _has_lit_peak = bool(
                 tag in (engine._event_tag('DS_17'), engine._event_tag('DEPRAVITY_09'))
                 and (category == 'C' or intimate)
@@ -8480,6 +8485,9 @@ def resolution(root,files,body,*,check_memory_consistency=False):
             has_peak_target = any(r['kind'] == 'peak' and r['occurred'] and r['heroine'] == target for r in facts)
             _lit_clx_res = getattr(engine, '_LITERARY_CLIMAX_CUE_RE', None)
             _ev_clx_no_mod = engine._PEAK_HARMLESS_MOD_RE.sub('', ev_txt_clx)
+            _peak_res_re2 = getattr(engine, '_PEAK_RESIDUAL_PHRASE_RE', None)
+            if _peak_res_re2 is not None:
+                _ev_clx_no_mod = _peak_res_re2.sub('', _ev_clx_no_mod)
             _ev_clx_neg = bool(
                 engine._PEAK_NON_SEX_RE.search(_ev_clx_no_mod)
                 or _CLIMAX_NEG_RE.search(_ev_clx_no_mod)

@@ -4851,6 +4851,8 @@ def _autofill_settlement_audit_lines(settlement, context):
 
 _FOREGROUND_NON_RETRYABLE_TAGS = (
     '前台演播',
+    '前台正文已越过体力负荷红线',
+    '不能承担高负荷劳动',
     '红线拦截',
     '角色不在场或代写玩家台词',
     '角色不在场或模型代写玩家台词',

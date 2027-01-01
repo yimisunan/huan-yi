@@ -3609,6 +3609,10 @@ _PEAK_NON_SEX_RE = re.compile(
     r'(?:泄出|喷涌而出)[^\n，,。；;！!]{0,14}(?:情绪|叹息|轻叹|笑意|委屈|软意|破绽|秘密|真话|哭声|哽咽|冷气|暖气|热气|灯光|光影|香气|香味|茶香|酒气|泪|水汽)|'
     r'(?:情绪|叹息|委屈|泪水|眼泪|灯光|香气|热气)[^\n，,。；;！!]{0,8}(?:泄出|喷涌而出)'
 )
+_PEAK_RESIDUAL_PHRASE_RE = re.compile(
+    r'(?:刚|刚刚|刚才|方才|先前|此前|之前|早先|残余|残留|余留|混着|裹着|夹着)[^\n，,。；;！!]{0,8}(?:泄出|泄过|喷出|涌出)(?:来)?的[^\n，,。；;！!]{0,8}(?:爱液|淫水|花液|蜜液|热液|春水|潮水|清液|白浊)'
+    r'|(?:刚|刚刚|刚才|方才|先前|此前|之前|早先)(?:那次|那场|一场|接连)?(?:高潮|绝顶|潮吹|泄身)(?:后|之后|的余韵|余韵|留下|残留|带来|抽干)'
+)
 _PEAK_STRICT_RE = re.compile(
     r'迎向.{0,4}高潮|迎来.{0,4}高潮|攀上.{0,4}高潮|高潮迭起|'
     r'泄出(?:了)?[^\n，,。；;！!]{0,8}(?:高潮|绝顶)|'
@@ -4444,9 +4448,10 @@ def action_facts(messages, active_cast, *, player_input='', beat_boundaries=None
                 next(iter(named)) if (subject == _HOST and len(named) == 1) else ''
             )
             if _peak_owner and _peak_owner not in stopped and not re.search('提到|闻说|打听|说|回想|想象|谈论|别人|她的朋友|照片',_clause_no_mod):
-                if (not _PEAK_NON_SEX_RE.search(_clause_no_mod)
-                        and not re.search(r'没|未|不|将|快要|即将|能否|是否|接近|临近|差一|差半|几乎|边缘|前夕|之前|忍住|快.{0,3}了|以为|担心|期待|看见|看着|听到|目睹|形容|表演|假装|演技|聪明|[（(]',_clause_no_mod)
-                        and _PEAK_STRICT_RE.search(_clause_no_mod)):
+                _peak_check_clause = _PEAK_RESIDUAL_PHRASE_RE.sub('', _clause_no_mod)
+                if (not _PEAK_NON_SEX_RE.search(_peak_check_clause)
+                        and not re.search(r'没|未|不|将|快要|即将|能否|是否|接近|临近|差一|差半|几乎|边缘|前夕|之前|忍住|快.{0,3}了|以为|担心|期待|看见|看着|听到|目睹|形容|表演|假装|演技|聪明|[（(]',_peak_check_clause)
+                        and _PEAK_STRICT_RE.search(_peak_check_clause)):
                     record('peak',_peak_owner,subject or _peak_owner,'confirmed')
             # 轻感官刺激（视/嗅/听）：
             # 1) 女主感官受激 (kind='sense')：允许同句、同条消息相邻一句或紧邻消息互证女主生理反应，严防否定、转述、假设与日常茶饭礼仪误判；
