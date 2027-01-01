@@ -1057,7 +1057,10 @@ _GIFT_TEMP_HOLD_RE = re.compile(r'替(?:我|你|他|她)拿|帮(?:我|你|他|�
 _GIFT_RETURN_RE = re.compile(r'退还|退回|还给|推了?回|推还|塞回|原封不动.{0,4}推')
 _GIFT_PENDING_RE = re.compile(r'暂存|暂留|暂放|暂时|代管|代收|保管|先放|先搁|先存|留在手边|暂且|回头再说|先留在这|先搁这')
 _GIFT_REJECT_RE = re.compile(r'拒收|拒绝.{0,6}(?:礼|收|接|拿|换|穿)|不(?:愿|能|肯|想|会|要)?收|不(?:愿|肯|想)?接|没(?:有)?(?:接|收)|未(?:接|收)|拿回去|收回去|别拿|不要这|谢绝')
-_GIFT_ACCEPT_RE = re.compile(r'收下|收了|接过|接下|接住|揣进|放进(?:包|抽屉|衣柜)|收入(?:包|怀中)|收进')
+_GIFT_ACCEPT_RE = re.compile(r'收下|收了|接过|接下|接住|接了过[去来]|接了下来|收了下来|揣进|放进(?:包|抽屉|衣柜)|收入(?:包|怀中)|收进')
+_GIFT_RETURN_NEG_RE = re.compile(r'(?:没|未|不|并未|不曾)(?:有|曾)?[^，。；]{0,6}(?:退|推|还|塞)')
+_GIFT_RETURN_MOTION_RE = re.compile(r'退回(?:了)?(?:半步|一步|两步|几步|数步|原位|原处|座位|椅|身后|门外|门口|门边|楼梯|屋|房间|客厅|餐厅|车)')
+_GIFT_ITEM_REF_RE = re.compile(r'东西|礼物|礼盒|礼品|盒子|袋子|包装|它|这(?:份|本|个|件)|那(?:份|本|个|件)')
 _GIFT_WEAR_VERB_RE = re.compile(r'穿上|换上|戴上|套上|穿好|系上|佩戴上|穿了上去|换了上去|戴了上去')
 _GIFT_NEG_WEAR_RE = re.compile(r'(?:不|没|没能|没有|未|拒绝|别|不要|不用|不肯|不愿|不想|懒得|等会儿再|回头再|明天再).{0,4}(?:穿|戴|换|套|系)')
 _GIFT_REMOVE_VERB_RE = re.compile(r'脱下|脱掉|褪下|褪去|摘下|取下|扯下|撕下|脱了|摘了')
@@ -1184,6 +1187,12 @@ def parse_garment_prose_events(
     claimed_clauses = {}  # (msg_idx, clause_idx, event_kind) -> cid
     all_events = []
 
+    def _abbrev_name_in_clause(base_name, clause):
+        # 书面简称：保留前三字与末字，中间至多省去四字（「商业简报摘录夹」→「商业简报夹」）
+        if len(base_name) < 5:
+            return False
+        return bool(re.search(re.escape(base_name[:3]) + r'.{0,4}' + re.escape(base_name[-1]), clause))
+
     def _match_candidate(clause, who, last_bound_id, *, allow_anaphora=True, event_kind=''):
         """Resolve which candidate this clause refers to, respecting priority and ambiguity guards."""
         if not cand_list:
@@ -1202,6 +1211,7 @@ def parse_garment_prose_events(
         exact_hits = [
             c for c in pool
             if (c['name'] and c['name'] in clause) or (len(c['base_name']) >= 2 and c['base_name'] in clause)
+            or _abbrev_name_in_clause(c['base_name'], clause)
         ]
         if len(exact_hits) == 1:
             return exact_hits[0]
@@ -1247,7 +1257,7 @@ def parse_garment_prose_events(
             return single
         if event_kind == 'accept' and re.search(
             r'礼物|礼盒|袋子|盒子|礼品|包装|包裹|木珠|手串|饰品|小物|'
-            r'(?:收下|接过|接下)了?[。！!]*$|(?:收下|接过)它|接过来|'
+            r'(?:收下|接过|接下)了?[。！!]*$|(?:收下|接过)它|接过来|接了过[去来]|接了下来|收了下来|'
             r'(?:稳妥|小心|轻轻)?(?:收进|收入|放入|放进)(?:掌心|手心|包|手包|内袋|抽屉|怀中)',
             clause,
         ):
@@ -1345,8 +1355,11 @@ def parse_garment_prose_events(
                         last_bound_id = cand['id']
                 continue
 
-            if _GIFT_RETURN_RE.search(part) and not re.search(r'没(?:有)?退|不退|没(?:有)?推', part):
-                if not is_non_factual:
+            if _GIFT_RETURN_RE.search(part) and not _GIFT_RETURN_NEG_RE.search(part.replace('原封不动', '')):
+                # 「退回半步」等位移不是退礼；送礼人自己的动作须点明物品指代才算退回
+                if not is_non_factual and not _GIFT_RETURN_MOTION_RE.search(part) \
+                        and not (subject == '徐志北' and not _GIFT_ITEM_REF_RE.search(part)
+                                 and not any(c['name'] and c['name'] in part for c in cand_list)):
                     cand = _match_candidate(part, actor_who, last_bound_id, event_kind='return')
                     if cand:
                         st_c = states[cand['id']]

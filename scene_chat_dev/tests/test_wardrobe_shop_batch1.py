@@ -417,6 +417,26 @@ class WardrobeBatch1Tests(unittest.TestCase):
         finally:
             shutil.rmtree(ws, ignore_errors=True)
 
+    def test_gift_negated_return_and_step_back_not_returned(self):
+        """否定式「没将东西推回」与送礼人「退回半步」不得判为退礼；「接了过去」「商业简报夹」简称须计入收下。"""
+        op = {'code': 'transfer_item', 'item_id': 'ITEM-015', 'quantity': 1, 'recipient': '沈知韫'}
+        name = '商业简报摘录夹'
+        msgs = [
+            {'kind': 'action', 'speaker': '沈知韫', 'text': '她没立刻伸手，才抬手接了过去，册子分量沉实。'},
+            {'kind': 'action', 'speaker': '沈知韫', 'text': '她指节攥得发白，把刚收下的商业简报夹死死抵在胸前，却终究没将东西推回给你。'},
+            {'kind': 'action', 'speaker': '徐志北', 'text': '你迎着她的目光停了一瞬，随即自然而然退回半步拉开得体距离。'},
+        ]
+        out = sp._gift_outcome(op, {}, {}, msgs, item_name=name, present=['沈知韫', '徐志北'])
+        self.assertEqual(out['result'], 'accepted')
+        self.assertTrue(out['transferred'])
+        self.assertFalse(any(e['result'] == 'returned' for e in out['evidence']))
+        # 真退回仍须识别
+        for txt in ('沈知韫把摘录夹推回给他。', '沈知韫将东西原封不动推还。', '沈知韫把商业简报夹退还给他。'):
+            out_r = sp._gift_outcome(op, {}, {}, [{'kind': 'action', 'speaker': '沈知韫', 'text': txt}],
+                                     item_name=name, present=['沈知韫', '徐志北'])
+            self.assertEqual(out_r['result'], 'returned', txt)
+            self.assertFalse(out_r['transferred'], txt)
+
 
 if __name__ == '__main__':
     unittest.main()
